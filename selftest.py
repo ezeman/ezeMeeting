@@ -10,6 +10,7 @@
 import argparse
 import datetime
 import json
+import re
 import os
 import platform
 import shutil
@@ -83,7 +84,7 @@ def pick_models(hw: dict):
     asr = ["large-v3-turbo", "th-large-v3"]
     llm = ["typhoon25-4b"]
     if ram >= 15:
-        llm.append("qwen3-8b")
+        llm.append("typhoon21-12b")
     if ram >= 40:
         llm.append("typhoon25-30b")
     return asr, llm
@@ -155,7 +156,8 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
     hw = hardware()
     log(f"เครื่อง: {json.dumps(hw, ensure_ascii=False)}")
     auto_asr, auto_llm = pick_models(hw)
-    asr_ids = [x.strip() for x in args.asr.split(",")] if args.asr else auto_asr
+    # --asr none = ไม่ถอดเสียงใหม่ ใช้ transcript_*.txt จากการทดสอบครั้งก่อนในโฟลเดอร์ผลลัพธ์
+    asr_ids = [] if args.asr == "none" else ([x.strip() for x in args.asr.split(",")] if args.asr else auto_asr)
     # --llm none = ไม่ทดสอบ AI สรุป (เดิมเมื่อไม่ได้ติ๊ก หน้าต่างทดสอบไม่ส่ง --llm แล้วโปรแกรมเลือกให้เอง → ทดสอบทั้งที่ผู้ใช้ไม่ได้เลือก)
     llm_ids = [] if args.llm == "none" else ([x.strip() for x in args.llm.split(",")] if args.llm else auto_llm)
     for i in asr_ids:
@@ -227,6 +229,15 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
     # ---------------- LLM ----------------
     prefer = ["th-large-v3", "large-v3", "large-v3-turbo", "th-large", "th-medium", "medium", "small", "tiny"]
     good = [r for r in results["asr"] if r["ok"] and r.get("chars")]
+    if not asr_ids:
+        prev = sorted(n for n in os.listdir(out_dir) if n.startswith("transcript_") and n.endswith(".txt"))
+        for n in prev:
+            rid = n[len("transcript_"):-4]
+            with open(os.path.join(out_dir, n), encoding="utf-8-sig") as f:
+                body = re.sub(r"^\[[\d:]+\]\s*", "", f.read(), flags=re.M)
+            good.append({"id": rid, "model": rid.split("+")[0], "file": n, "chars": len(body),
+                         "chars_per_min": round(len(body.replace(" ", "").replace("\n", "")) / max(dur / 60, 0.1))})
+        log("ใช้บทถอดเสียงจากการทดสอบครั้งก่อน: " + (", ".join(prev) or "ไม่พบ"))
     ok = {r["id"]: r for r in good}
     best = None
     for p in prefer:  # โมเดลที่แม่นที่สุดก่อน; ถ้ามีทั้งปรับ/ไม่ปรับเสียง เลือกแบบที่ได้ข้อความต่อนาทีมากกว่าและไม่มีคำเตือน

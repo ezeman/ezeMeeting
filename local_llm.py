@@ -44,6 +44,8 @@ class LlmModel:
 LLM_MODELS = [
     LlmModel("typhoon25-4b", "Typhoon 2.5 4B (ไทย) — แนะนำ", "typhoon-ai/typhoon2.5-qwen3-4b-gguf", "q4_k_m",
              "2.5 GB", "8 GB", "LLM ภาษาไทยจาก SCB 10X เร็ว เหมาะกับคอมทั่วไป"),
+    LlmModel("typhoon21-12b", "Typhoon 2.1 12B (ไทย) — คุณภาพสูง", "typhoon-ai/typhoon2.1-gemma3-12b-gguf", "q4_k_m",
+             "7.3 GB", "16 GB", "LLM ภาษาไทยจาก SCB 10X (Gemma 3) เรียบเรียงดีกว่า 4B แต่ช้ากว่าราว 3 เท่า"),
     LlmModel("qwen3-8b", "Qwen3 8B", "Qwen/Qwen3-8B-GGUF", "q4_k_m",
              "5 GB", "16 GB", "หลายภาษา เก่งการเรียบเรียง ช้ากว่า 4B ราว 2 เท่า", no_think=True),
     LlmModel("typhoon25-30b", "Typhoon 2.5 30B-A3B (ไทย) — คุณภาพสูงสุด", "scb10x/typhoon2.5-qwen3-30b-a3b-gguf",

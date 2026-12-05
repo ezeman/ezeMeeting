@@ -771,10 +771,16 @@ class App(ctk.CTk):
                 return
             asr = [k for k, v in asr_vars.items() if v.get()]
             llm = [k for k, v in llm_vars.items() if v.get()]
-            if not asr:
-                messagebox.showwarning("โมเดล", "เลือกโมเดลถอดเสียงอย่างน้อย 1 ตัว", parent=win)
+            if not asr and not llm:
+                messagebox.showwarning("โมเดล", "เลือกโมเดลอย่างน้อย 1 ตัว", parent=win)
                 return
-            argv = [audio, "--asr", ",".join(asr), "--minutes", st_min.get().strip() or "0",
+            if not asr:  # ไม่ติ๊กโมเดลถอดเสียง = ใช้บทถอดเสียงจากการทดสอบครั้งก่อน (เทียบ AI สรุปได้เร็ว)
+                prev = os.path.splitext(audio)[0] + "_selftest"
+                if not (os.path.isdir(prev) and any(n.startswith("transcript_") for n in os.listdir(prev))):
+                    messagebox.showwarning("โมเดล", "ยังไม่มีบทถอดเสียงจากการทดสอบครั้งก่อน — เลือกโมเดลถอดเสียงอย่างน้อย 1 ตัว",
+                                           parent=win)
+                    return
+            argv = [audio, "--asr", ",".join(asr) if asr else "none", "--minutes", st_min.get().strip() or "0",
                     "--enhance", {"เปิด": "on", "ปิด": "off"}.get(st_enh.get(), "both")]
             argv += ["--llm", ",".join(llm) if llm else "none", "--backend",
                      {"CPU": "cpu", "GPU (Vulkan)": "vulkan"}.get(st_be.get(), "cpu,vulkan")]
