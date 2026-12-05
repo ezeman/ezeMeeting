@@ -784,8 +784,45 @@ class App(ctk.CTk):
         self.destroy()
 
 
+def _fix_std_streams():
+    """ไฟล์ .exe แบบไม่มี console: sys.stdout/stderr เป็น None → ไลบรารีที่พิมพ์แถบความคืบหน้า
+    (เช่น ตอนดาวน์โหลดโมเดลจาก Hugging Face) จะ error — ส่งไปลงไฟล์ log แทน"""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    from config import app_dir
+    try:
+        log = open(os.path.join(app_dir(), "app.log"), "a", encoding="utf-8", buffering=1)
+    except OSError:
+        log = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = log
+    if sys.stderr is None:
+        sys.stderr = log
+
+
 def main():
     multiprocessing.freeze_support()
+    _fix_std_streams()
+    if "--selftest" in sys.argv:
+        from selftest import run
+        argv = [a for a in sys.argv[1:] if a != "--selftest"]
+        try:
+            report = run(argv)
+            msg, ok = f"ทดสอบเสร็จแล้ว\n\nรายงาน: {report}", True
+        except SystemExit as e:
+            msg, ok = f"ใช้งาน: MeetingMinutesAI.exe --selftest <ไฟล์เสียง> [--asr ...] [--llm ...] [--minutes N]\n\n{e}", False
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            msg, ok = f"ทดสอบล้มเหลว: {e}", False
+        if getattr(sys, "frozen", False):  # .exe ไม่มี console → แจ้งผลด้วยหน้าต่าง
+            import tkinter as tk
+            root = tk.Tk()
+            root.withdraw()
+            (messagebox.showinfo if ok else messagebox.showerror)("ezeMeeting self-test", msg)
+            root.destroy()
+            if ok and sys.platform == "win32":
+                os.startfile(report)  # noqa: S606
+        return
     if sys.platform == "win32":
         try:  # ให้ตัวหนังสือคมบนจอ High-DPI
             import ctypes

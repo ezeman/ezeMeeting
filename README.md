@@ -87,6 +87,14 @@ push โฟลเดอร์นี้ขึ้น GitHub แล้วไปท�
 
 > ⚠️ API Key ถูกเก็บเป็นข้อความธรรมดาใน `%APPDATA%\MeetingMinutesAI\config.json` — หากใช้ในองค์กร ควรจำกัดสิทธิ์การเข้าถึงไฟล์นี้
 
+## ทดสอบหลายโมเดลบนเครื่องของคุณ (self-test)
+```
+MeetingMinutesAI.exe --selftest "C:\Users\<ชื่อ>\Documents\MeetingMinutes\meeting.mp3" --minutes 5
+```
+โปรแกรมจะตรวจ CPU / RAM / การ์ดจอ แล้วเลือกโมเดลที่เครื่องรองรับให้อัตโนมัติ (หรือกำหนดเองด้วย `--asr tiny,large-v3-turbo,th-medium` และ `--llm typhoon25-4b,qwen3-8b`)
+ทดสอบทีละโมเดล แล้วเปิดไฟล์ `report.md` ที่เปรียบเทียบเวลาโหลด ความเร็วถอดเสียง ตัวอย่างข้อความ และเวลาสรุปรายงาน
+ผลทั้งหมดอยู่ในโฟลเดอร์ `<ชื่อไฟล์เสียง>_selftest` ข้างไฟล์เสียง (`--minutes 5` = ทดสอบแค่ 5 นาทีแรกเพื่อให้เสร็จเร็ว)
+
 ## โครงสร้างโค้ด
 ```
 app.py            GUI (CustomTkinter) + จัดการ thread
@@ -95,6 +103,7 @@ transcriber.py    ถอดเสียง (faster-whisper) + export txt/srt
 summarizer.py     prompt, แบ่งช่วง map-reduce, เรียก AI ในตัว/Ollama/Claude/OpenAI
 local_llm.py      AI ในตัว: ดาวน์โหลด llama.cpp + โมเดล .gguf, เปิด/ปิด llama-server
 prepare_llama.py  แนบ llama.cpp ไปกับโปรแกรมตอน build
+selftest.py       ทดสอบหลายโมเดลบนเครื่อง (--selftest)
 exporter.py       Markdown → Word ฟอร์แมตรายงานการประชุมราชการ
 config.py         ค่าตั้งต้น / โหลด-บันทึกการตั้งค่า
 MeetingMinutesAI.spec, build.bat, .github/workflows/build-windows.yml   สำหรับ build .exe
