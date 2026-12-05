@@ -156,7 +156,8 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
     log(f"เครื่อง: {json.dumps(hw, ensure_ascii=False)}")
     auto_asr, auto_llm = pick_models(hw)
     asr_ids = [x.strip() for x in args.asr.split(",")] if args.asr else auto_asr
-    llm_ids = [x.strip() for x in args.llm.split(",")] if args.llm else auto_llm
+    # --llm none = ไม่ทดสอบ AI สรุป (เดิมเมื่อไม่ได้ติ๊ก หน้าต่างทดสอบไม่ส่ง --llm แล้วโปรแกรมเลือกให้เอง → ทดสอบทั้งที่ผู้ใช้ไม่ได้เลือก)
+    llm_ids = [] if args.llm == "none" else ([x.strip() for x in args.llm.split(",")] if args.llm else auto_llm)
     for i in asr_ids:
         if i not in ASR_BY_ID:
             raise SystemExit(f"ไม่รู้จักโมเดลถอดเสียง: {i}")

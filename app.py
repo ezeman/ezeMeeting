@@ -776,9 +776,8 @@ class App(ctk.CTk):
                 return
             argv = [audio, "--asr", ",".join(asr), "--minutes", st_min.get().strip() or "0",
                     "--enhance", {"เปิด": "on", "ปิด": "off"}.get(st_enh.get(), "both")]
-            if llm:
-                argv += ["--llm", ",".join(llm), "--backend",
-                         {"CPU": "cpu", "GPU (Vulkan)": "vulkan"}.get(st_be.get(), "cpu,vulkan")]
+            argv += ["--llm", ",".join(llm) if llm else "none", "--backend",
+                     {"CPU": "cpu", "GPU (Vulkan)": "vulkan"}.get(st_be.get(), "cpu,vulkan")]
             out["dir"] = os.path.splitext(audio)[0] + "_selftest"
             cancel.clear()
             box.delete("1.0", "end")
