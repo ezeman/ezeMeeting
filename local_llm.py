@@ -52,7 +52,8 @@ LLM_MODELS = [
 ]
 LLM_BY_ID = {m.id: m for m in LLM_MODELS}
 LLM_BY_LABEL = {m.label: m for m in LLM_MODELS}
-BACKENDS = {"cpu": "CPU (ใช้ได้ทุกเครื่อง)", "vulkan": "GPU — Vulkan (NVIDIA/AMD/Intel)", "cuda": "GPU — NVIDIA CUDA"}
+BACKENDS = {"auto": "อัตโนมัติ (ใช้การ์ดจอถ้าได้ ไม่งั้นใช้ CPU)", "cpu": "CPU (ใช้ได้ทุกเครื่อง)",
+            "vulkan": "GPU — Vulkan (NVIDIA/AMD/Intel)", "cuda": "GPU — NVIDIA CUDA"}
 
 
 class Cancelled(Exception):
@@ -130,6 +131,7 @@ class LocalLLM:
         self._proc = None
         self._key = None
         self.port = None
+        self.active_backend = None
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------ server binary
@@ -268,7 +270,11 @@ class LocalLLM:
         self.stop()
         self.port = self._free_port()
         args = [exe, "-m", model_path, "--host", "127.0.0.1", "--port", str(self.port),
-                "-c", str(int(ctx)), "-ngl", "0" if backend == "cpu" else "999"]
+                "-c", str(int(ctx))]
+        if backend == "cpu":
+            args += ["-ngl", "0"]
+        # GPU: ไม่กำหนด -ngl ให้ llama.cpp เลือกจำนวน layer ที่ใส่หน่วยความจำการ์ดจอได้เอง
+        # (เคยบังคับ 999 → Qwen3 8B บน Radeon 780M หน่วยความจำไม่พอแล้วปิดตัว)
         log = open(self.log_path, "w", encoding="utf-8", errors="replace")
         flags = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
         self._proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, cwd=os.path.dirname(exe),
@@ -323,17 +329,31 @@ class LocalLLM:
         m = self.resolve(cfg)
         backend = cfg.get("llm_backend", "cpu")
         return {"model": m, "model_ready": self.local_model_path(m) is not None,
-                "server_ready": self.find_server(backend) is not None, "running": self.running()}
+                "server_ready": any(self.find_server(b) for b in (["vulkan", "cpu"] if backend == "auto" else [backend])),
+                "running": self.running()}
 
     def ensure(self, cfg, on_progress=None, cancel=None):
         """เตรียมทุกอย่างให้พร้อม แล้วคืน base URL ของ API"""
         with self._lock:
-            backend = cfg.get("llm_backend", "cpu")
+            want = cfg.get("llm_backend", "cpu")
             m = self.resolve(cfg)
-            exe = self.find_server(backend) or self.install_server(backend, on_progress, cancel)
             path = self.local_model_path(m) or self.download_model(m, on_progress, cancel)
-            self.start(exe, path, cfg.get("llm_ctx", 16384), backend, on_progress)
-            return f"http://127.0.0.1:{self.port}/v1", m
+            tries = {"auto": ["vulkan", "cpu"] if sys.platform != "darwin" else ["cpu"],
+                     "cpu": ["cpu"]}.get(want, [want, "cpu"])  # GPU ใช้ไม่ได้ → ถอยไปใช้ CPU
+            last_err = None
+            for backend in tries:
+                try:
+                    exe = self.find_server(backend) or self.install_server(backend, on_progress, cancel)
+                    self.start(exe, path, cfg.get("llm_ctx", 16384), backend, on_progress)
+                    self.active_backend = backend
+                    if backend != tries[0] and on_progress:
+                        on_progress(f"ใช้การ์ดจอไม่ได้ ({str(last_err).splitlines()[0][:80]}) — ใช้ CPU แทน", None)
+                    return f"http://127.0.0.1:{self.port}/v1", m
+                except Cancelled:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    last_err = e
+            raise last_err
 
     def chat(self, cfg, system, user, max_tokens=4096, on_progress=None, cancel=None):
         base, m = self.ensure(cfg, on_progress, cancel)

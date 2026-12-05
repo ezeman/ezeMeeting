@@ -159,7 +159,9 @@ class Transcriber:
 
         self._model = None
         if on_status:
-            on_status(f"กำลังโหลดโมเดล {model_name} (ครั้งแรกจะดาวน์โหลดอัตโนมัติ อาจใช้เวลาหลายนาที)…")
+            first = not is_downloaded(AsrModel("x", "x", "local", model_name), self.models_dir)
+            on_status(f"กำลังดาวน์โหลดและโหลดโมเดล {model_name} (ครั้งแรกเท่านั้น อาจใช้เวลาหลายนาที)…" if first
+                      else f"กำลังโหลดโมเดล {model_name}…")
         self._model = WhisperModel(
             model_name,
             device=device,

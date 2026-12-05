@@ -3,7 +3,7 @@ import json
 import os
 
 APP_NAME = "MeetingMinutesAI"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 
 def app_dir() -> str:
@@ -41,7 +41,7 @@ DEFAULTS = {
     "provider": "builtin",               # builtin / ollama / anthropic / openai
     "llm_model": "typhoon25-4b",         # id จาก local_llm.LLM_MODELS
     "llm_custom": "",                    # path ไฟล์ .gguf หรือ "repo:คำในชื่อไฟล์"
-    "llm_backend": "cpu",                # cpu / vulkan / cuda
+    "llm_backend": "auto",               # auto / cpu / vulkan / cuda
     "llm_ctx": 16384,
     "ollama_url": "http://localhost:11434",
     "ollama_model": "qwen2.5:7b",

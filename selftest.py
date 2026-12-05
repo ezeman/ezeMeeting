@@ -252,6 +252,9 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
                                on_status=lambda s, p=None: log("  " + s) if not s.startswith("ดาวน์โหลด") else None,
                                cancel_event=cancel)
                 r["summarize_s"] = round(time.time() - t1, 1)
+                r["used_backend"] = eng.active_backend
+                if eng.active_backend != be and be != "auto":
+                    r["label"] += f" → ใช้ {eng.active_backend.upper()} แทน"
                 path = os.path.join(out_dir, f"minutes_{lid}_{be}.md")
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(md)

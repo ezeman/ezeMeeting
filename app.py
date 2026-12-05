@@ -41,8 +41,7 @@ class App(ctk.CTk):
         ctk.set_appearance_mode(self.cfg.get("appearance", "light"))
         ctk.set_default_color_theme("blue")
         self.title(f"Meeting Minutes AI {APP_VERSION} — บันทึก • ถอดเสียง • สรุปรายงานการประชุม")
-        self.geometry("1200x820")
-        self.minsize(1000, 680)
+        self._fit_to_screen(1200, 820)
 
         self.f = ctk.CTkFont(family=FONT, size=14)
         self.fb = ctk.CTkFont(family=FONT, size=14, weight="bold")
@@ -103,6 +102,47 @@ class App(ctk.CTk):
         self.btn_cancel2.configure(state="normal" if busy else "disabled")
 
     # ============================================================ layout
+    def _fit_to_screen(self, want_w, want_h):
+        """หน้าต่างไม่ล้นจอบนโน้ตบุ๊กที่ตั้งขยายหน้าจอ 125-150% (ขอบล่างเคยจมใต้ taskbar)"""
+        try:
+            scale = ctk.ScalingTracker.get_window_scaling(self)
+        except Exception:  # noqa: BLE001
+            scale = 1.0
+        sw, sh = self.winfo_screenwidth() / scale, self.winfo_screenheight() / scale
+        w, h = int(min(want_w, sw - 40)), int(min(want_h, sh - 90))  # เผื่อ taskbar + title bar
+        self.geometry(f"{w}x{h}+{max(0, int((sw - w) / 2))}+10")
+        self.minsize(min(900, w), min(600, h))
+        self._bind_shortcuts_any_layout()
+
+    def _bind_shortcuts_any_layout(self):
+        """Ctrl+C/V/X/A/Z ใช้ได้แม้คีย์บอร์ดเป็นภาษาไทย
+        Tk ผูกปุ่มลัดกับตัวอักษร (keysym) — เมื่อเลย์เอาต์เป็นไทย ปุ่ม V ให้ keysym เป็น 'อ' จึงวางข้อความไม่ได้
+        ที่นี่ดูรหัสปุ่มจริง (Windows virtual-key) แทน"""
+        if sys.platform != "win32":
+            return
+        vk = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>", 65: "<<SelectAll>>", 90: "<<Undo>>", 89: "<<Redo>>"}
+
+        def on_ctrl_key(event):
+            if event.keysym.lower() in ("v", "c", "x", "a", "z", "y"):
+                return None  # เลย์เอาต์อังกฤษ — Tk จัดการเอง
+            virtual = vk.get(event.keycode)
+            if not virtual:
+                return None
+            w = event.widget
+            try:
+                if virtual == "<<SelectAll>>":
+                    if w.winfo_class() == "Text":
+                        w.tag_add("sel", "1.0", "end-1c")
+                    else:
+                        w.select_range(0, "end")
+                        w.icursor("end")
+                else:
+                    w.event_generate(virtual)
+            except Exception:  # noqa: BLE001
+                return None
+            return "break"
+        self.bind_all("<Control-KeyPress>", on_ctrl_key, add="+")
+
     def _build(self):
         self.tabs = ctk.CTkTabview(self)
         self.tabs.pack(fill="both", expand=True, padx=10, pady=(4, 10))
@@ -636,7 +676,11 @@ class App(ctk.CTk):
         win = ctk.CTkToplevel(self)
         self._st_win = win
         win.title("ทดสอบหลายโมเดลบนเครื่องนี้")
-        win.geometry("980x720")
+        try:
+            sc = ctk.ScalingTracker.get_window_scaling(self)
+        except Exception:  # noqa: BLE001
+            sc = 1.0
+        win.geometry(f"{int(min(980, self.winfo_screenwidth() / sc - 40))}x{int(min(720, self.winfo_screenheight() / sc - 90))}+20+10")
         win.transient(self)
         win.grid_columnconfigure(1, weight=1)
         win.grid_rowconfigure(1, weight=1)
