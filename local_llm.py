@@ -21,7 +21,9 @@ from dataclasses import dataclass
 
 import requests
 
-GITHUB_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+# llama.cpp มีทั้ง release แบบมีเวอร์ชัน (เช่น v0.7.0 ไม่มีไฟล์โปรแกรม) และ build รายวัน (bXXXX มีไฟล์ .zip)
+# จึงดึงรายการ release ล่าสุดหลายอันแล้วเลือกอันแรกที่มีไฟล์ตรงกับเครื่อง
+GITHUB_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30"
 HF_BASE = "https://huggingface.co"
 IS_WIN = sys.platform == "win32"
 EXE_NAME = "llama-server.exe" if IS_WIN else "llama-server"
@@ -167,11 +169,25 @@ class LocalLLM:
             headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
         r = requests.get(GITHUB_API, timeout=30, headers=headers)
         r.raise_for_status()
-        rel = r.json()
+        releases = r.json()
+        if isinstance(releases, dict):  # endpoint แบบ /releases/latest
+            releases = [releases]
+        rel, assets, last_err = None, None, None
+        for cand in releases:
+            if cand.get("draft"):
+                continue
+            try:
+                assets = self._pick_assets(cand.get("assets", []), backend)
+                rel = cand
+                break
+            except RuntimeError as e:
+                last_err = e
+        if rel is None:
+            raise last_err or RuntimeError("ไม่พบ release ของ llama.cpp")
         tmp = os.path.join(self.data_dir, "tmp")
         if os.path.isdir(target):
             shutil.rmtree(target, ignore_errors=True)
-        for a in self._pick_assets(rel.get("assets", []), backend):
+        for a in assets:
             arc = _download(a["browser_download_url"], os.path.join(tmp, a["name"]), on_progress, cancel,
                             f"ดาวน์โหลด llama.cpp {rel.get('tag_name', '')}")
             _extract(arc, target)
