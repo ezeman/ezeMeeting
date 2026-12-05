@@ -241,18 +241,40 @@ class Transcriber:
         )
         self._key = key
 
+    MAX_CLIP_S = 12.0  # วินาที
+
+    @classmethod
+    def speech_clips(cls, audio, vad_threshold=0.5, sr=16000):
+        """แบ่งเสียงพูดเป็นท่อนละไม่เกิน 12 วินาที ตรงช่วงหยุดพูด แล้วให้ Whisper ถอดทีละท่อน
+        เหตุผล: Whisper สร้างข้อความได้สูงสุด 448 token ต่อหน้าต่าง 30 วินาที ภาษาไทยใช้หลาย token ต่อตัวอักษร
+        ถ้าพูดเร็วจะเกินโควตา → ข้อความครึ่งหลังของทุกหน้าต่างหายไป (พบกับ Thonburian large-v3 บนเสียงประชุมจริง:
+        5 นาทีได้ 10 บรรทัด ทุกบรรทัดถูกตัดกลางคำ เพราะโมเดลนี้ไม่แบ่งช่วงเวลาเอง)"""
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+        ts = get_speech_timestamps(audio, VadOptions(threshold=vad_threshold, min_silence_duration_ms=500,
+                                                     max_speech_duration_s=cls.MAX_CLIP_S, speech_pad_ms=200),
+                                   sampling_rate=sr)
+        clips = []
+        for t in ts:  # รวมท่อนสั้นที่อยู่ติดกันให้ได้ใกล้ 12 วินาที (ลดจำนวนรอบ encoder)
+            st, en = t["start"] / sr, t["end"] / sr
+            if clips and st - clips[-1][1] < 1.0 and en - clips[-1][0] <= cls.MAX_CLIP_S:
+                clips[-1][1] = en
+            else:
+                clips.append([st, en])
+        return clips
+
     def _run_local(self, audio, language, glossary, on_segment, on_progress, cancel_event, vad_threshold=0.5):
         lang = None if language in ("", "auto") else language
+        clips = self.speech_clips(audio, vad_threshold)
+        if not clips:
+            return []
         segments, info = self._model.transcribe(
             audio,
             language=lang,
             beam_size=5,
-            vad_filter=True,  # ตัดช่วงเงียบ ลดการถอดผิด/วนซ้ำ
-            # threshold ต่ำลงเมื่อปรับเสียง: เสียงคนที่นั่งไกลไม่ถูกตัดทิ้งว่าเป็นความเงียบ
-            vad_parameters={"min_silence_duration_ms": 500, "threshold": vad_threshold},
+            clip_timestamps=[x for c in clips for x in c],  # ใช้ท่อนจาก VAD ข้างบนแทน vad_filter
             initial_prompt=glossary.strip() or None,
             condition_on_previous_text=False,  # ลดอาการข้อความวนซ้ำในไฟล์ยาว
-            # เสียงคุณภาพต่ำ (อู้อี้/ไกลไมค์) ทำให้โมเดลวนถอดซ้ำ 6 อุณหภูมิ × beam 5 ต่อช่วง 30 วิ
+            # เสียงคุณภาพต่ำ (อู้อี้/ไกลไมค์) ทำให้โมเดลวนถอดซ้ำ 6 อุณหภูมิ × beam 5 ต่อช่วง
             # → ช้ากว่าเวลาจริงหลายเท่า (พบกับไฟล์ทดสอบ 30 นาทีบน Ryzen 7 8840U) — จำกัดการลองซ้ำไว้ 3 ระดับ
             temperature=[0.0, 0.2, 0.4],
         )
