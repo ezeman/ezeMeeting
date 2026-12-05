@@ -169,6 +169,20 @@ def load_audio(path: str, enhance: bool, sr: int = 16000) -> np.ndarray:
     return decode_audio(path, sampling_rate=sr)
 
 
+_REPEAT = re.compile(r"(.{1,24}?)(?:\s*\1){3,}")
+
+
+def clean_text(text: str) -> str:
+    """ตัดคำ/วลีที่โมเดลวนซ้ำ (อาการ hallucination ของ Whisper เช่น "สัตว์สัตว์สัตว์…" หลายสิบครั้ง)
+    — เหลือไว้ 1 ครั้ง; ใช้กับซ้ำติดกันตั้งแต่ 4 ครั้งขึ้นไป จึงไม่กระทบคำซ้ำปกติอย่าง "ค่อย ๆ" หรือ "ดีดี" """
+    def keep_one(m):
+        unit = m.group(1)
+        if re.fullmatch(r"[\d\s.,:/-]+", unit):  # ตัวเลข เช่น 10000, 1,000,000 ต้องคงไว้ตามเดิม
+            return m.group(0)
+        return unit
+    return _REPEAT.sub(keep_one, text).strip()
+
+
 _FOREIGN = re.compile(r"[\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")  # ซีริลลิก จีน ญี่ปุ่น เกาหลี
 
 
@@ -267,7 +281,7 @@ class Transcriber:
         for s in segments:
             if cancel_event is not None and cancel_event.is_set():
                 break
-            text = s.text.strip()
+            text = clean_text(s.text)
             if not text:
                 continue
             seg = Segment(s.start, s.end, text)
@@ -346,9 +360,10 @@ class Transcriber:
             offset = a / self.SR
             segs = js.get("segments") or []
             if segs:
-                new = [Segment(offset + s["start"], offset + s["end"], s["text"].strip()) for s in segs if s.get("text", "").strip()]
+                new = [Segment(offset + s["start"], offset + s["end"], clean_text(s["text"])) for s in segs
+                       if clean_text(s.get("text", ""))]
             else:
-                text = (js.get("text") or "").strip()
+                text = clean_text(js.get("text") or "")
                 new = [Segment(offset, b / self.SR, text)] if text else []
             for seg in new:
                 out.append(seg)
