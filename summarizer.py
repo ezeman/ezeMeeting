@@ -8,6 +8,8 @@
 
 บทถอดเสียงที่ยาวจะถูกแบ่งเป็นช่วง สกัดบันทึกย่อทีละช่วง (map) แล้วค่อยเรียบเรียงเป็นรายงานฉบับเดียว (reduce)
 """
+import re
+
 import requests
 
 SYSTEM_PROMPT = (
@@ -18,12 +20,17 @@ SYSTEM_PROMPT = (
     "3. ข้อมูลใดไม่ปรากฏ ให้เขียนว่า \"-ไม่มี-\" หรือ \"ไม่ระบุ\"\n"
     "4. ใช้ภาษาเขียนแบบรายงานราชการ (เช่น 'ที่ประชุมรับทราบ', 'ที่ประชุมมีมติเห็นชอบ') ไม่ใช้ภาษาพูด\n"
     "5. ตอบเป็น Markdown: ใช้ ## สำหรับหัวข้อหลัก ### สำหรับหัวข้อย่อย - สำหรับรายการ และ **ตัวหนา** ได้\n"
-    "6. ห้ามมีคำเกริ่นนำหรือคำลงท้าย ให้ตอบเฉพาะเนื้อหารายงาน"
+    "6. ห้ามมีคำเกริ่นนำหรือคำลงท้าย ให้ตอบเฉพาะเนื้อหารายงาน\n"
+    "7. งานที่ต้องดำเนินการ ผู้รับผิดชอบ และกำหนดเสร็จ ใส่เฉพาะที่มีผู้พูดถึงชัดเจนในบทถอดเสียง ห้ามเดาหรือตั้งขึ้นเอง "
+    "ถ้าไม่มีให้เขียน -ไม่มี-\n"
+    "8. ข้อมูลการประชุม (ชื่อการประชุม วันที่ ผู้เข้าประชุม) ใช้เป็นบริบทเท่านั้น ห้ามนำมาแต่งเป็นเนื้อหาหรือมติ\n"
+    "9. ใช้หัวข้อตามที่กำหนดทุกตัวอักษร ห้ามเปลี่ยนเลขหรือชื่อหัวข้อ คำว่า -ไม่มี- ให้เขียนใต้หัวข้อเท่านั้น"
 )
 
 TEMPLATES = {
     "ราชการ (ระเบียบวาระ 1-5)": (
-        "จัดทำรายงานการประชุมรูปแบบราชการ โดยมีโครงสร้างดังนี้ (ใช้หัวข้อตามนี้ทุกข้อ แม้ไม่มีเนื้อหาให้ใส่ -ไม่มี-):\n"
+        "จัดทำรายงานการประชุมรูปแบบราชการ โดยใช้หัวข้อ 5 วาระนี้ครบทุกข้อและคงเลขวาระ 1-5 ไว้เสมอ "
+        "(วาระใดไม่มีเนื้อหา ให้เขียน -ไม่มี- เป็นบรรทัดใต้หัวข้อ):\n"
         "## ระเบียบวาระที่ 1 เรื่องที่ประธานแจ้งให้ที่ประชุมทราบ\n"
         "## ระเบียบวาระที่ 2 เรื่องรับรองรายงานการประชุมครั้งที่ผ่านมา\n"
         "## ระเบียบวาระที่ 3 เรื่องสืบเนื่อง\n"
@@ -152,6 +159,46 @@ def _meeting_header(info: dict) -> str:
     return "\n".join(f"{k}: {v}" for k, v in fields if v)
 
 
+SHORT_TRANSCRIPT = 200  # ตัวอักษร (ไม่นับเวลา) — สั้นกว่านี้ LLM มักแต่งเนื้อหาเพิ่ม
+
+
+def content_length(transcript: str) -> int:
+    return len(re.sub(r"\[\d{2}:\d{2}:\d{2}\]|\s", "", transcript))
+
+
+def normalize_minutes(md: str, template: str, transcript: str) -> str:
+    """แก้ผลลัพธ์ที่ LLM มักทำพลาด: เลขวาระหาย/ผิด, ช่องว่างท้ายบรรทัด, ผู้รับผิดชอบที่ไม่มีในบทถอดเสียง"""
+    lines = [ln.rstrip() for ln in md.strip().splitlines()]
+    if template.startswith("ราชการ"):
+        n = 0
+        for i, ln in enumerate(lines):
+            m = re.match(r"^##\s*ระเบียบวาระที่\s*(\S+)?\s*(เรื่อง.*)$", ln)
+            if m:
+                n += 1
+                lines[i] = f"## ระเบียบวาระที่ {n} {m.group(2).strip()}"
+    # ตารางงาน: เตือนเมื่อชื่อผู้รับผิดชอบไม่ปรากฏในบทถอดเสียง
+    plain = re.sub(r"\s", "", transcript)
+    header_idx = None
+    for i, ln in enumerate(lines):
+        if ln.startswith("|") and "ผู้รับผิดชอบ" in ln:
+            cols = [c.strip() for c in ln.strip("|").split("|")]
+            header_idx = cols.index(next(c for c in cols if "ผู้รับผิดชอบ" in c))
+            continue
+        if header_idx is not None and ln.startswith("|"):
+            cols = [c.strip() for c in ln.strip("|").split("|")]
+            if set("".join(cols)) <= set("-: "):
+                continue
+            if header_idx < len(cols):
+                owner = cols[header_idx]
+                key = re.sub(r"\s|^(นาย|นางสาว|นาง|ดร\.|คุณ)", "", owner)
+                if owner and "ไม่" not in owner and owner != "-" and key and key not in plain:
+                    cols[header_idx] = owner + " ⚠ไม่พบในบทถอดเสียง"
+                    lines[i] = "| " + " | ".join(cols) + " |"
+        elif header_idx is not None and not ln.startswith("|"):
+            header_idx = None
+    return "\n".join(lines)
+
+
 def summarize(transcript: str, info: dict, template: str, cfg: dict,
               on_status=None, cancel_event=None) -> str:
     if not transcript.strip():
@@ -182,12 +229,15 @@ def summarize(transcript: str, info: dict, template: str, cfg: dict,
         raise RuntimeError("ยกเลิกแล้ว")
     status("กำลังเรียบเรียงรายงานการประชุม …", len(chunks) / (len(chunks) + 1))
     instruction = TEMPLATES.get(template) or next(iter(TEMPLATES.values()))
+    if content_length(transcript) < SHORT_TRANSCRIPT:
+        instruction += ("\n\nหมายเหตุสำคัญ: บทถอดเสียงนี้สั้นมาก มีเนื้อหาเพียงเท่าที่เห็นเท่านั้น "
+                        "ให้เขียน -ไม่มี- ในทุกหัวข้อที่ไม่มีข้อมูลจริง ห้ามสร้างวัตถุประสงค์ งาน หรือมติขึ้นเอง")
     user = (
         f"ข้อมูลการประชุม:\n{_meeting_header(info) or '-ไม่ระบุ-'}\n\n"
         f"คำสั่ง:\n{instruction}\n\n"
         "หมายเหตุ: ไม่ต้องเขียนหัวรายงาน (ชื่อการประชุม วันที่ สถานที่ รายชื่อผู้เข้าประชุม) "
         "เพราะโปรแกรมจะใส่ให้เอง ให้เริ่มที่เนื้อหาทันที\n\n" + material
     )
-    result = _call_llm(cfg, SYSTEM_PROMPT, user, 8000, status, cancel_event)
+    result = normalize_minutes(_call_llm(cfg, SYSTEM_PROMPT, user, 8000, status, cancel_event), template, transcript)
     status("สรุปเสร็จแล้ว", 1.0)
     return result

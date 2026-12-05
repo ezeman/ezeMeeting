@@ -87,7 +87,7 @@ def _download(url, dest, on_progress=None, cancel=None, label=""):
         if done and r.status_code != 206:
             done = 0  # เซิร์ฟเวอร์ไม่รองรับการต่อไฟล์ → เริ่มใหม่
         total = done + int(r.headers.get("Content-Length", 0))
-        t0, last, start = time.time(), 0.0, done
+        last, win = 0.0, [(time.time(), done)]  # หน้าต่างเวลา ~5 วินาทีสำหรับคำนวณความเร็วปัจจุบัน
         with open(part, "ab" if done else "wb") as f:
             for chunk in r.iter_content(chunk_size=1 << 20):
                 if cancel is not None and cancel.is_set():
@@ -97,7 +97,10 @@ def _download(url, dest, on_progress=None, cancel=None, label=""):
                 now = time.time()
                 if on_progress and (now - last > 0.3):
                     last = now
-                    speed = (done - start) / max(now - t0, 0.1)
+                    win.append((now, done))
+                    while len(win) > 2 and now - win[0][0] > 5:
+                        win.pop(0)
+                    speed = (done - win[0][1]) / max(now - win[0][0], 0.1)
                     pct = done / total if total else 0
                     msg = f"{label} {human(done)} / {human(total)}" + (f"  ({human(speed)}/s)" if speed else "")
                     on_progress(msg, pct)

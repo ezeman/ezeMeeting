@@ -102,7 +102,7 @@ def cut_audio(path: str, minutes: float, out_dir: str) -> str:
     import soundfile as sf
     from faster_whisper.audio import decode_audio
     a = decode_audio(path, sampling_rate=16000)[: int(minutes * 60 * 16000)]
-    out = os.path.join(out_dir, f"clip_{minutes:g}min.flac")
+    out = os.path.join(out_dir, "clip.flac")
     sf.write(out, a, 16000, format="FLAC", subtype="PCM_16")
     return out
 
@@ -123,14 +123,14 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
     ap.add_argument("--llm", help="id โมเดลสรุป คั่นด้วย , (ดูใน local_llm.LLM_MODELS)")
     ap.add_argument("--minutes", type=float, default=0, help="ทดสอบเฉพาะ N นาทีแรก (0 = ทั้งไฟล์)")
     ap.add_argument("--device", default="", help="cpu / cuda (ค่าเริ่มต้น: ตามการตั้งค่า)")
-    ap.add_argument("--backend", default="", help="cpu / vulkan / cuda สำหรับ AI ในตัว")
+    ap.add_argument("--backend", default="", help="cpu / vulkan / cuda สำหรับ AI ในตัว (คั่นด้วย , เพื่อเทียบหลายแบบ เช่น cpu,vulkan)")
     ap.add_argument("--out", default="", help="โฟลเดอร์ผลลัพธ์")
     args = ap.parse_args(argv)
 
     from config import load_config, models_dir
     from local_llm import LLM_BY_ID, get_engine
     from summarizer import summarize
-    from transcriber import ASR_BY_ID, Transcriber, resolve_model, segments_to_text
+    from transcriber import ASR_BY_ID, Transcriber, is_downloaded, resolve_model, segments_to_text
 
     audio = os.path.abspath(args.audio)
     out_dir = args.out or os.path.splitext(audio)[0] + "_selftest"
@@ -169,8 +169,7 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
     if args.device:
         base["whisper_device"] = args.device
         base["whisper_compute"] = "float16" if args.device == "cuda" else "int8"
-    if args.backend:
-        base["llm_backend"] = args.backend
+    backends = [b.strip() for b in args.backend.split(",") if b.strip()] or [base.get("llm_backend", "cpu")]
 
     src = cut_audio(audio, args.minutes, out_dir) if args.minutes > 0 else audio
     dur = audio_seconds(src)
@@ -193,6 +192,7 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
         r = {"id": mid, "label": m.label, "ok": False}
         log(f"=== ถอดเสียง: {m.label}")
         try:
+            r["first_download"] = m.engine == "local" and not is_downloaded(m, models_dir())
             t0 = time.time()
             if m.engine == "local":
                 tr._load_local(m.model, cfg["whisper_device"], cfg["whisper_compute"], lambda s: log("  " + s))
@@ -227,15 +227,17 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
         with open(os.path.join(out_dir, ok[best]["file"]), encoding="utf-8-sig") as f:
             transcript = f.read()
         results["llm_input"] = best
-        info = {"title": "(ทดสอบระบบ)", "date": datetime.date.today().isoformat()}
+        info = {}  # ไม่ใส่ชื่อการประชุม — ไม่ให้ AI ใช้เป็นเนื้อหา
         eng = get_engine()
-        for lid in llm_ids:
+        for lid, be in [(x, b) for b in backends for x in llm_ids]:
             check_cancel()
-            cfg = dict(base, provider="builtin", llm_model=lid)
+            cfg = dict(base, provider="builtin", llm_model=lid, llm_backend=be)
             m = LLM_BY_ID[lid]
-            r = {"id": lid, "label": m.label, "ok": False}
-            log(f"=== สรุปรายงาน: {m.label} (จากบทถอดเสียงของ {best})")
+            label = m.label.split(" — ")[0] + (f" [{be.upper()}]" if len(backends) > 1 or be != "cpu" else "")
+            r = {"id": lid, "backend": be, "label": label, "ok": False}
+            log(f"=== สรุปรายงาน: {label} (จากบทถอดเสียงของ {best})")
             try:
+                r["first_download"] = eng.local_model_path(eng.resolve(cfg)) is None
                 t0 = time.time()
                 last = [0.0]
 
@@ -250,7 +252,7 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
                                on_status=lambda s, p=None: log("  " + s) if not s.startswith("ดาวน์โหลด") else None,
                                cancel_event=cancel)
                 r["summarize_s"] = round(time.time() - t1, 1)
-                path = os.path.join(out_dir, f"minutes_{lid}.md")
+                path = os.path.join(out_dir, f"minutes_{lid}_{be}.md")
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(md)
                 r.update(ok=True, chars=len(md), file=os.path.basename(path),
@@ -283,7 +285,8 @@ def write_report(out_dir: str, res: dict):
     for r in res["asr"]:
         if r["ok"]:
             speed = f"{1 / r['rtf']:.1f}×" if r["rtf"] else "-"
-            L.append(f"| {r['label']} | ✓ | {fmt_s(r['load_s'])} | {fmt_s(r['transcribe_s'])} | {speed} | {r['segments']} |")
+            dl = " (รวมดาวน์โหลด)" if r.get("first_download") else ""
+            L.append(f"| {r['label']} | ✓ | {fmt_s(r['load_s'])}{dl} | {fmt_s(r['transcribe_s'])} | {speed} | {r['segments']} |")
         else:
             L.append(f"| {r['label']} | ✗ {r.get('error', '')[:120]} | | | | |")
     L += ["", "ความเร็ว 2× หมายถึงเสียง 1 ชั่วโมงใช้เวลาถอดประมาณ 30 นาที", ""]
@@ -295,7 +298,8 @@ def write_report(out_dir: str, res: dict):
               "| โมเดล | ผล | โหลดโมเดล | เวลาสรุป | ความยาวรายงาน |", "|---|---|---|---|---|"]
         for r in res["llm"]:
             if r["ok"]:
-                L.append(f"| {r['label']} | ✓ | {fmt_s(r['load_s'])} | {fmt_s(r['summarize_s'])} | {r['chars']} ตัวอักษร |")
+                dl = " (รวมดาวน์โหลด)" if r.get("first_download") else ""
+                L.append(f"| {r['label']} | ✓ | {fmt_s(r['load_s'])}{dl} | {fmt_s(r['summarize_s'])} | {r['chars']} ตัวอักษร |")
             else:
                 L.append(f"| {r['label']} | ✗ {r.get('error', '')[:120]} | | | |")
         L.append("")

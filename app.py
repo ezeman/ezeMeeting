@@ -685,6 +685,10 @@ class App(ctk.CTk):
             ctk.CTkCheckBox(left, text=f"{m.label.split(' — ')[0]} ({m.size}, RAM {m.ram})", variable=v,
                             font=self.f).pack(anchor="w", padx=10, pady=2)
             llm_vars[m.id] = v
+        self._label(left, "AI ประมวลผลด้วย").pack(anchor="w", padx=6, pady=(10, 0))
+        st_be = ctk.CTkOptionMenu(left, values=["CPU", "GPU (Vulkan)", "เทียบ CPU กับ GPU"], font=self.f, dropdown_font=self.f)
+        st_be.set("CPU")
+        st_be.pack(fill="x", padx=10, pady=(0, 4))
         self._label(left, "ติ๊กไว้ล่วงหน้าตาม RAM ของเครื่อง • โมเดลที่ยังไม่มีจะดาวน์โหลดอัตโนมัติ").pack(anchor="w", padx=6, pady=8)
 
         right = ctk.CTkFrame(win)
@@ -724,7 +728,8 @@ class App(ctk.CTk):
                 return
             argv = [audio, "--asr", ",".join(asr), "--minutes", st_min.get().strip() or "0"]
             if llm:
-                argv += ["--llm", ",".join(llm)]
+                argv += ["--llm", ",".join(llm), "--backend",
+                         {"CPU": "cpu", "GPU (Vulkan)": "vulkan"}.get(st_be.get(), "cpu,vulkan")]
             out["dir"] = os.path.splitext(audio)[0] + "_selftest"
             cancel.clear()
             box.delete("1.0", "end")
@@ -765,6 +770,11 @@ class App(ctk.CTk):
         transcript = self.txt_transcript.get("1.0", "end").strip()
         if not transcript:
             messagebox.showwarning("ยังไม่มีบทถอดเสียง", "กรุณาถอดเสียงก่อน หรือวางข้อความลงในช่องบทถอดเสียง")
+            return
+        from summarizer import SHORT_TRANSCRIPT, content_length
+        if content_length(transcript) < SHORT_TRANSCRIPT and not messagebox.askyesno(
+                "บทถอดเสียงสั้นมาก", f"บทถอดเสียงมีเนื้อหาเพียง {content_length(transcript)} ตัวอักษร\n"
+                "AI อาจสร้างรายงานที่มีข้อมูลไม่ครบหรือไม่ถูกต้อง\n\nต้องการสรุปต่อหรือไม่?"):
             return
         if self.txt_summary.get("1.0", "end").strip() and not messagebox.askyesno(
                 "สรุปใหม่", "รายงานเดิมจะถูกแทนที่ ต้องการดำเนินการต่อหรือไม่?"):
