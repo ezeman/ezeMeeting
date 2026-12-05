@@ -3,7 +3,7 @@ import json
 import os
 
 APP_NAME = "MeetingMinutesAI"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 
 
 def app_dir() -> str:
@@ -85,7 +85,20 @@ def load_config() -> dict:
     from transcriber import ASR_BY_ID as _ASR, DEFAULT_ASR
     if cfg.get("asr_model") not in _ASR:  # โมเดลที่ถูกตัดออกใน v1.6 → ใช้ค่าเริ่มต้น
         cfg["asr_model"] = DEFAULT_ASR
+    # v1.7: เครื่อง RAM 16 GB ขึ้นไปใช้ Typhoon 2.1 12B เป็นค่าเริ่มต้น (สรุปดีกว่า 4B ชัดเจน) — ย้ายครั้งเดียว
+    if int(cfg.get("llm_default_v", 0)) < 2:
+        if cfg.get("llm_model") == "typhoon25-4b":
+            cfg["llm_model"] = default_llm()
+        cfg["llm_default_v"] = 2
     return cfg
+
+
+def default_llm() -> str:
+    try:
+        from selftest import ram_gb
+        return "typhoon21-12b" if ram_gb() >= 15 else "typhoon25-4b"  # "16 GB" ใน Windows รายงาน ~15.3
+    except Exception:  # noqa: BLE001
+        return "typhoon25-4b"
 
 
 def save_config(cfg: dict) -> None:

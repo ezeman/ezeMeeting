@@ -200,6 +200,8 @@ def normalize_minutes(md: str, template: str, transcript: str) -> str:
                     lines[i] = "| " + " | ".join(cols) + " |"
         elif header_idx is not None and not ln.startswith("|"):
             header_idx = None
+    if template.startswith("ราชการ"):
+        lines = _ensure_resolutions(lines)
     # มติ: โมเดลเล็กมักใส่ "เห็นชอบ/อนุมัติ" เองแม้ไม่มีใครตกลง — ถ้าบทถอดเสียงไม่มีคำแสดงการตกลงเลย ให้ลดเป็น "รับทราบ"
     if not _AGREE.search(plain):
         for i, ln in enumerate(lines):
@@ -208,6 +210,36 @@ def normalize_minutes(md: str, template: str, transcript: str) -> str:
             elif ln.lstrip().startswith(("-", "*")) and _DECIDED.search(ln):
                 lines[i] = re.sub(r"ที่ประชุม(มีมติ)?(เห็นชอบ|อนุมัติ)(ให้)?", "ที่ประชุมหารือ", ln)
     return "\n".join(lines)
+
+
+def _ensure_resolutions(lines: list) -> list:
+    """ทุกวาระ (และวาระย่อย ###) ที่มีเนื้อหาต้องมีบรรทัด "มติที่ประชุม" — โมเดลบางตัวลืมใส่"""
+    out, block, head = [], [], None
+
+    def flush():
+        if head is None:
+            out.extend(block)
+            return
+        lvl = len(head) - len(head.lstrip("#"))
+        body = [b for b in block if b.strip()]
+        is_parent = lvl == 2 and any(b.startswith("### ") for b in body)
+        empty = all(re.sub(r"[\s\-*•]", "", b) in ("ไม่มี", "") for b in body)
+        named = "ระเบียบวาระ" in head or lvl == 3
+        out.append(head)
+        out.extend(block)
+        if named and not is_parent and not empty and not any("มติ" in b for b in body):
+            while out and not out[-1].strip():
+                out.pop()
+            out.extend(["", "**มติที่ประชุม** รับทราบ", ""])
+
+    for ln in lines:
+        if ln.startswith("## ") or ln.startswith("### "):
+            flush()
+            head, block = ln, []
+        else:
+            block.append(ln)
+    flush()
+    return out
 
 
 _AGREE = re.compile(r"เห็นชอบ|อนุมัติ|ตกลง|เห็นด้วย|มีมติ|เอาตามนี้|เอาแบบนี้")
