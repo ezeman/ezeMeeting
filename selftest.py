@@ -112,7 +112,11 @@ def fmt_s(x):
 
 
 # ------------------------------------------------------------------ main
-def run(argv=None) -> str:
+class Cancelled(Exception):
+    pass
+
+
+def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
     ap = argparse.ArgumentParser(prog="MeetingMinutesAI --selftest")
     ap.add_argument("audio")
     ap.add_argument("--asr", help="id โมเดลถอดเสียง คั่นด้วย , (ดูใน transcriber.ASR_MODELS)")
@@ -139,6 +143,15 @@ def run(argv=None) -> str:
         print(line, flush=True)
         log_f.write(line + "\n")
         log_f.flush()
+        if on_log:
+            on_log(line)
+
+    def check_cancel():
+        if cancel is not None and cancel.is_set():
+            log("ยกเลิกการทดสอบ")
+            results["cancelled"] = True
+            save()
+            raise Cancelled("ยกเลิกแล้ว")
 
     hw = hardware()
     log(f"เครื่อง: {json.dumps(hw, ensure_ascii=False)}")
@@ -152,7 +165,7 @@ def run(argv=None) -> str:
         if i not in LLM_BY_ID:
             raise SystemExit(f"ไม่รู้จักโมเดลสรุป: {i}")
 
-    base = load_config()
+    base = dict(base_cfg) if base_cfg else load_config()
     if args.device:
         base["whisper_device"] = args.device
         base["whisper_compute"] = "float16" if args.device == "cuda" else "int8"
@@ -174,6 +187,7 @@ def run(argv=None) -> str:
     # ---------------- ASR ----------------
     tr = Transcriber(models_dir())
     for mid in asr_ids:
+        check_cancel()
         cfg = dict(base, asr_model=mid)
         m = resolve_model(cfg)
         r = {"id": mid, "label": m.label, "ok": False}
@@ -184,7 +198,7 @@ def run(argv=None) -> str:
                 tr._load_local(m.model, cfg["whisper_device"], cfg["whisper_compute"], lambda s: log("  " + s))
             r["load_s"] = round(time.time() - t0, 1)
             t1 = time.time()
-            segs = tr.transcribe(src, cfg, on_status=lambda s: log("  " + s))
+            segs = tr.transcribe(src, cfg, on_status=lambda s: log("  " + s), cancel_event=cancel)
             r["transcribe_s"] = round(time.time() - t1, 1)
             r["rtf"] = round(r["transcribe_s"] / max(dur, 1), 3)
             text = segments_to_text(segs, True)
@@ -216,17 +230,25 @@ def run(argv=None) -> str:
         info = {"title": "(ทดสอบระบบ)", "date": datetime.date.today().isoformat()}
         eng = get_engine()
         for lid in llm_ids:
+            check_cancel()
             cfg = dict(base, provider="builtin", llm_model=lid)
             m = LLM_BY_ID[lid]
             r = {"id": lid, "label": m.label, "ok": False}
             log(f"=== สรุปรายงาน: {m.label} (จากบทถอดเสียงของ {best})")
             try:
                 t0 = time.time()
-                eng.ensure(cfg, lambda s, p=None: None)
+                last = [0.0]
+
+                def dl(s, p=None):  # แสดงความคืบหน้าการดาวน์โหลดทุก ~10 วินาที
+                    if time.time() - last[0] > 10:
+                        last[0] = time.time()
+                        log("  " + s)
+                eng.ensure(cfg, dl, cancel)
                 r["load_s"] = round(time.time() - t0, 1)
                 t1 = time.time()
                 md = summarize(transcript, info, base.get("template", "ราชการ (ระเบียบวาระ 1-5)"), cfg,
-                               on_status=lambda s, p=None: log("  " + s) if not s.startswith("ดาวน์โหลด") else None)
+                               on_status=lambda s, p=None: log("  " + s) if not s.startswith("ดาวน์โหลด") else None,
+                               cancel_event=cancel)
                 r["summarize_s"] = round(time.time() - t1, 1)
                 path = os.path.join(out_dir, f"minutes_{lid}.md")
                 with open(path, "w", encoding="utf-8") as f:

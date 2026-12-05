@@ -389,6 +389,12 @@ class App(ctk.CTk):
         ctk.CTkButton(sf, text="💾  บันทึกการตั้งค่า", font=self.fb, width=200, command=self._save_settings)\
             .grid(row=r, column=1, sticky="w", padx=4, pady=20)
         r += 1
+        section("ทดสอบโมเดลบนเครื่องนี้")
+        ctk.CTkButton(sf, text="🧪  ทดสอบหลายโมเดล…", font=self.fb, width=200, command=self._open_selftest)\
+            .grid(row=r, column=1, sticky="w", padx=4, pady=4)
+        ctk.CTkLabel(sf, text="ถอดเสียงและสรุปไฟล์เดียวกันด้วยหลายโมเดล แล้วเทียบความเร็ว/ผลลัพธ์ เพื่อเลือกโมเดลที่เหมาะกับเครื่อง",
+                     font=ctk.CTkFont(family=FONT, size=12), text_color="gray").grid(row=r, column=2, sticky="w", padx=6)
+        r += 1
         ctk.CTkLabel(sf, text=f"โมเดล Whisper เก็บที่: {models_dir()}", font=ctk.CTkFont(family=FONT, size=12),
                      text_color="gray").grid(row=r, column=0, columnspan=3, sticky="w", padx=8)
 
@@ -618,6 +624,129 @@ class App(ctk.CTk):
             w.insert(0, p)
             self.cmb_llm.set(LLM_BY_ID["custom"].label)
             self._refresh_llm_status()
+
+    # ------------------------------------------------------------ self-test
+    def _open_selftest(self):
+        import selftest
+        if getattr(self, "_st_win", None) is not None and self._st_win.winfo_exists():
+            self._st_win.focus()
+            return
+        hw = selftest.hardware()
+        auto_asr, auto_llm = selftest.pick_models(hw)
+        win = ctk.CTkToplevel(self)
+        self._st_win = win
+        win.title("ทดสอบหลายโมเดลบนเครื่องนี้")
+        win.geometry("980x720")
+        win.transient(self)
+        win.grid_columnconfigure(1, weight=1)
+        win.grid_rowconfigure(1, weight=1)
+        gpu = hw["nvidia_gpu"] or "ไม่มี NVIDIA"
+        ctk.CTkLabel(win, text=f"เครื่องนี้: {hw['cpu']} • {hw['threads']} threads • RAM {hw['ram_gb']} GB • GPU: {gpu}",
+                     font=self.fb, anchor="w").grid(row=0, column=0, columnspan=2, sticky="we", padx=12, pady=(12, 4))
+
+        left = ctk.CTkScrollableFrame(win, width=330)
+        left.grid(row=1, column=0, sticky="nsw", padx=(12, 6), pady=6)
+        self._label(left, "ไฟล์เสียงสำหรับทดสอบ", True).pack(anchor="w", padx=6, pady=(4, 0))
+        frow = ctk.CTkFrame(left, fg_color="transparent")
+        frow.pack(fill="x", padx=6)
+        st_file = ctk.CTkEntry(frow, font=self.f)
+        if self.audio_path:
+            st_file.insert(0, self.audio_path)
+        st_file.pack(side="left", fill="x", expand=True)
+
+        def pick():
+            p = filedialog.askopenfilename(parent=win, title="เลือกไฟล์เสียงการประชุม", filetypes=AUDIO_TYPES)
+            if p:
+                st_file.delete(0, "end")
+                st_file.insert(0, p)
+        ctk.CTkButton(frow, text="เลือก…", width=60, command=pick).pack(side="left", padx=(4, 0))
+        mrow = ctk.CTkFrame(left, fg_color="transparent")
+        mrow.pack(fill="x", padx=6, pady=(6, 0))
+        self._label(mrow, "ทดสอบเฉพาะ (นาทีแรก)").pack(side="left")
+        st_min = ctk.CTkEntry(mrow, width=60, font=self.f)
+        st_min.insert(0, "3")
+        st_min.pack(side="left", padx=6)
+        self._label(mrow, "0 = ทั้งไฟล์").pack(side="left")
+
+        self._label(left, "โมเดลถอดเสียง", True).pack(anchor="w", padx=6, pady=(12, 0))
+        asr_vars = {}
+        for m in ASR_MODELS:
+            if m.id.startswith("custom"):
+                continue
+            v = ctk.BooleanVar(value=m.id in auto_asr)
+            ctk.CTkCheckBox(left, text=m.label, variable=v, font=self.f).pack(anchor="w", padx=10, pady=2)
+            asr_vars[m.id] = v
+        self._label(left, "AI สรุปรายงาน (AI ในตัว)", True).pack(anchor="w", padx=6, pady=(12, 0))
+        llm_vars = {}
+        for m in LLM_MODELS:
+            if m.id == "custom":
+                continue
+            v = ctk.BooleanVar(value=m.id in auto_llm)
+            ctk.CTkCheckBox(left, text=f"{m.label.split(' — ')[0]} ({m.size}, RAM {m.ram})", variable=v,
+                            font=self.f).pack(anchor="w", padx=10, pady=2)
+            llm_vars[m.id] = v
+        self._label(left, "ติ๊กไว้ล่วงหน้าตาม RAM ของเครื่อง • โมเดลที่ยังไม่มีจะดาวน์โหลดอัตโนมัติ").pack(anchor="w", padx=6, pady=8)
+
+        right = ctk.CTkFrame(win)
+        right.grid(row=1, column=1, sticky="nsew", padx=(6, 12), pady=6)
+        bar = ctk.CTkFrame(right, fg_color="transparent")
+        bar.pack(fill="x", pady=6)
+        btn_start = ctk.CTkButton(bar, text="▶  เริ่มทดสอบ", font=self.fb, width=140, fg_color="#2e7d32", hover_color="#1b5e20")
+        btn_start.pack(side="left", padx=8)
+        cancel = threading.Event()
+        btn_stop = ctk.CTkButton(bar, text="หยุด", width=80, fg_color="gray", state="disabled", command=cancel.set)
+        btn_stop.pack(side="left", padx=4)
+        btn_open = ctk.CTkButton(bar, text="📂 เปิดโฟลเดอร์ผลลัพธ์", width=170, state="disabled")
+        btn_open.pack(side="left", padx=4)
+        box = ctk.CTkTextbox(right, font=ctk.CTkFont(family=FONT, size=13), wrap="word")
+        box.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        box.insert("end", "เลือกไฟล์เสียงและโมเดล แล้วกด \"เริ่มทดสอบ\"\n")
+        out = {"dir": None}
+
+        def append(line):
+            box.insert("end", line + "\n")
+            box.see("end")
+
+        def open_dir():
+            if out["dir"] and sys.platform == "win32":
+                os.startfile(out["dir"])  # noqa: S606
+        btn_open.configure(command=open_dir)
+
+        def start():
+            audio = st_file.get().strip()
+            if not audio or not os.path.isfile(audio):
+                messagebox.showwarning("ไฟล์เสียง", "กรุณาเลือกไฟล์เสียงสำหรับทดสอบ", parent=win)
+                return
+            asr = [k for k, v in asr_vars.items() if v.get()]
+            llm = [k for k, v in llm_vars.items() if v.get()]
+            if not asr:
+                messagebox.showwarning("โมเดล", "เลือกโมเดลถอดเสียงอย่างน้อย 1 ตัว", parent=win)
+                return
+            argv = [audio, "--asr", ",".join(asr), "--minutes", st_min.get().strip() or "0"]
+            if llm:
+                argv += ["--llm", ",".join(llm)]
+            out["dir"] = os.path.splitext(audio)[0] + "_selftest"
+            cancel.clear()
+            box.delete("1.0", "end")
+            btn_start.configure(state="disabled")
+            btn_stop.configure(state="normal")
+
+            def work():
+                try:
+                    report = selftest.run(argv, on_log=lambda l: self.ui(append, l), cancel=cancel, base_cfg=dict(self.cfg))
+                    with open(report, encoding="utf-8") as f:
+                        text = f.read()
+                    self.ui(lambda: (box.delete("1.0", "end"), box.insert("1.0", text), btn_open.configure(state="normal")))
+                except selftest.Cancelled:
+                    self.ui(append, "— หยุดการทดสอบแล้ว (ผลที่ได้ถึงตอนนี้อยู่ในโฟลเดอร์ผลลัพธ์) —")
+                    self.ui(lambda: btn_open.configure(state="normal"))
+                except BaseException as e:  # noqa: BLE001
+                    traceback.print_exc()
+                    self.ui(append, f"✗ ทดสอบล้มเหลว: {e}")
+                finally:
+                    self.ui(lambda: (btn_start.configure(state="normal"), btn_stop.configure(state="disabled")))
+            threading.Thread(target=work, daemon=True).start()
+        btn_start.configure(command=start)
 
     def _render_transcript(self):
         if not self.segments:
