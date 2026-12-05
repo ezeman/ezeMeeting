@@ -3,7 +3,7 @@ import json
 import os
 
 APP_NAME = "MeetingMinutesAI"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 
 
 def app_dir() -> str:
@@ -36,6 +36,7 @@ DEFAULTS = {
     "whisper_compute": "int8",           # int8 (CPU) / float16 (GPU)
     "language": "th",                    # th / en / auto
     "glossary": "",                      # คำศัพท์เฉพาะ ชื่อคน ชื่อหน่วยงาน ช่วยให้ถอดเสียงแม่นขึ้น
+    "enhance_audio": True,               # ปรับเสียงห้องประชุม (ตัดเสียงทุ้ม + ยกเสียงคนที่นั่งไกล)
 
     # ---- สรุปด้วย AI ----
     "provider": "builtin",               # builtin / ollama / anthropic / openai

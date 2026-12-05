@@ -196,6 +196,10 @@ class App(ctk.CTk):
                                           dropdown_font=self.f, command=self._on_lang_change)
         self.cmb_lang.set(LANGS.get(self.cfg.get("language", "th"), LANGS["th"]))
         self.cmb_lang.pack(side="left", padx=4)
+        self.chk_enhance = ctk.CTkCheckBox(mrow, text="ปรับเสียงห้องประชุม", font=self.f, command=self._on_enhance_change)
+        if self.cfg.get("enhance_audio", True):
+            self.chk_enhance.select()
+        self.chk_enhance.pack(side="left", padx=(14, 4))
         self.lbl_asr_info = ctk.CTkLabel(mrow, text="", font=ctk.CTkFont(family=FONT, size=12),
                                          text_color="gray", anchor="w", justify="left", wraplength=420)
         self.lbl_asr_info.pack(side="left", padx=12, fill="x", expand=True)
@@ -576,6 +580,10 @@ class App(ctk.CTk):
         if save:
             save_config(self.cfg)
 
+    def _on_enhance_change(self):
+        self.cfg["enhance_audio"] = bool(self.chk_enhance.get())
+        save_config(self.cfg)
+
     def _on_lang_change(self, label):
         self.cfg["language"] = next(k for k, v in LANGS.items() if v == label)
         save_config(self.cfg)
@@ -740,6 +748,10 @@ class App(ctk.CTk):
             ctk.CTkCheckBox(left, text=f"{m.label.split(' — ')[0]} ({m.size}, RAM {m.ram})", variable=v,
                             font=self.f).pack(anchor="w", padx=10, pady=2)
             llm_vars[m.id] = v
+        self._label(left, "การปรับเสียงห้องประชุม (ถอดเสียง)").pack(anchor="w", padx=6, pady=(10, 0))
+        st_enh = ctk.CTkOptionMenu(left, values=["เปิด", "ปิด", "เทียบ เปิด กับ ปิด"], font=self.f, dropdown_font=self.f)
+        st_enh.set("เปิด" if self.cfg.get("enhance_audio", True) else "ปิด")
+        st_enh.pack(fill="x", padx=10, pady=(0, 4))
         self._label(left, "AI ประมวลผลด้วย").pack(anchor="w", padx=6, pady=(10, 0))
         st_be = ctk.CTkOptionMenu(left, values=["CPU", "GPU (Vulkan)", "เทียบ CPU กับ GPU"], font=self.f, dropdown_font=self.f)
         st_be.set("CPU")
@@ -781,7 +793,8 @@ class App(ctk.CTk):
             if not asr:
                 messagebox.showwarning("โมเดล", "เลือกโมเดลถอดเสียงอย่างน้อย 1 ตัว", parent=win)
                 return
-            argv = [audio, "--asr", ",".join(asr), "--minutes", st_min.get().strip() or "0"]
+            argv = [audio, "--asr", ",".join(asr), "--minutes", st_min.get().strip() or "0",
+                    "--enhance", {"เปิด": "on", "ปิด": "off"}.get(st_enh.get(), "both")]
             if llm:
                 argv += ["--llm", ",".join(llm), "--backend",
                          {"CPU": "cpu", "GPU (Vulkan)": "vulkan"}.get(st_be.get(), "cpu,vulkan")]

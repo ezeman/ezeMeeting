@@ -123,6 +123,7 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
     ap.add_argument("--llm", help="id โมเดลสรุป คั่นด้วย , (ดูใน local_llm.LLM_MODELS)")
     ap.add_argument("--minutes", type=float, default=0, help="ทดสอบเฉพาะ N นาทีแรก (0 = ทั้งไฟล์)")
     ap.add_argument("--device", default="", help="cpu / cuda (ค่าเริ่มต้น: ตามการตั้งค่า)")
+    ap.add_argument("--enhance", default="", help="on / off / both — ปรับเสียงห้องประชุมก่อนถอด (both = เทียบสองแบบ)")
     ap.add_argument("--backend", default="", help="cpu / vulkan / cuda สำหรับ AI ในตัว (คั่นด้วย , เพื่อเทียบหลายแบบ เช่น cpu,vulkan)")
     ap.add_argument("--out", default="", help="โฟลเดอร์ผลลัพธ์")
     args = ap.parse_args(argv)
@@ -185,12 +186,16 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
 
     # ---------------- ASR ----------------
     tr = Transcriber(models_dir())
-    for mid in asr_ids:
+    enh_modes = {"on": [True], "off": [False], "both": [True, False]}.get(
+        args.enhance, [bool(base.get("enhance_audio", True))])
+    for mid, enh in [(x, e) for x in asr_ids for e in enh_modes]:
         check_cancel()
-        cfg = dict(base, asr_model=mid)
+        cfg = dict(base, asr_model=mid, enhance_audio=enh)
         m = resolve_model(cfg)
-        r = {"id": mid, "label": m.label, "ok": False}
-        log(f"=== ถอดเสียง: {m.label}")
+        tag = "" if len(enh_modes) == 1 else (" [ปรับเสียง]" if enh else " [เสียงเดิม]")
+        rid = mid + ("" if len(enh_modes) == 1 else ("+enh" if enh else "+raw"))
+        r = {"id": rid, "model": mid, "enhance": enh, "label": m.label + tag, "ok": False}
+        log(f"=== ถอดเสียง: {m.label}{tag}")
         try:
             r["first_download"] = m.engine == "local" and not is_downloaded(m, models_dir())
             t0 = time.time()
@@ -205,7 +210,7 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
             r.update(ok=True, segments=len(segs), chars=len(text), sample=segments_to_text(segs[:6], False)[:400],
                      chars_per_min=round(len("".join(x.text for x in segs).replace(" ", "")) / max(dur / 60, 0.1)),
                      warning=quality_warning(segs, dur, cfg.get("language", "th")))
-            path = os.path.join(out_dir, f"transcript_{mid}.txt")
+            path = os.path.join(out_dir, f"transcript_{rid}.txt")
             with open(path, "w", encoding="utf-8-sig") as f:
                 f.write(text)
             r["file"] = os.path.basename(path)
@@ -222,8 +227,15 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
 
     # ---------------- LLM ----------------
     prefer = ["th-large-v3", "large-v3", "large-v3-turbo", "th-large", "th-medium", "medium", "small", "tiny"]
-    ok = {r["id"]: r for r in results["asr"] if r["ok"] and r.get("chars")}
-    best = next((p for p in prefer if p in ok), next(iter(ok), None))
+    good = [r for r in results["asr"] if r["ok"] and r.get("chars")]
+    ok = {r["id"]: r for r in good}
+    best = None
+    for p in prefer:  # โมเดลที่แม่นที่สุดก่อน; ถ้ามีทั้งปรับ/ไม่ปรับเสียง เลือกแบบที่ได้ข้อความต่อนาทีมากกว่าและไม่มีคำเตือน
+        cands = [r for r in good if r.get("model", r["id"]) == p]
+        if cands:
+            best = max(cands, key=lambda r: (not r.get("warning"), r.get("chars_per_min", 0)))["id"]
+            break
+    best = best or next(iter(ok), None)
     if best is None:
         log("ไม่มีบทถอดเสียงที่ใช้ได้ ข้ามการทดสอบ AI สรุป")
     else:

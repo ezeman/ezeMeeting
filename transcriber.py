@@ -119,6 +119,56 @@ def segments_to_text(segments, timestamps: bool = True) -> str:
     return "\n".join(s.text for s in segments)
 
 
+def enhance_audio(path: str, sr: int = 16000) -> np.ndarray:
+    """ปรับเสียงสำหรับห้องประชุมที่วางโน้ตบุ๊กกลางโต๊ะ (ไมค์ไกลผู้พูด)
+    - highpass 150 Hz: ตัดเสียงทุ้มจากโต๊ะสั่น พัดลมเครื่อง แอร์ (ไฟล์ห้องประชุมจริง: พลังงาน <300 Hz 51% → 39%,
+      ย่านเสียงพูด 300-3400 Hz 46% → 57%; ที่ 100 Hz ลดได้แค่ 51% → 47%)
+    - dynaudnorm: ยกระดับเสียงคนที่นั่งไกลให้ใกล้เคียงคนที่นั่งใกล้ (สูงสุด 20 เท่า)
+    ใช้ตัวกรองของ FFmpeg ที่มากับ PyAV อยู่แล้ว ไม่ต้องติดตั้งเพิ่ม"""
+    import av
+    out = []
+    with av.open(path) as c:
+        st = c.streams.audio[0]
+        g = av.filter.Graph()
+        src = g.add_abuffer(template=st)
+        chain = [g.add("highpass", "f=150:poles=2"),
+                 g.add("dynaudnorm", "f=250:g=15:p=0.9:m=20"),
+                 g.add("aformat", f"sample_fmts=flt:sample_rates={sr}:channel_layouts=mono"),
+                 g.add("abuffersink")]
+        prev = src
+        for node in chain:
+            prev.link_to(node)
+            prev = node
+        g.configure()
+        sink = chain[-1]
+
+        def drain():
+            while True:
+                try:
+                    f = sink.pull()
+                except (av.error.BlockingIOError, av.error.EOFError, BlockingIOError, EOFError):
+                    return
+                out.append(f.to_ndarray().reshape(-1))
+        for frame in c.decode(st):
+            src.push(frame)
+            drain()
+        src.push(None)
+        drain()
+    if not out:
+        raise RuntimeError("ปรับเสียงไม่สำเร็จ: ไม่มีข้อมูลเสียง")
+    return np.concatenate(out).astype(np.float32)
+
+
+def load_audio(path: str, enhance: bool, sr: int = 16000) -> np.ndarray:
+    from faster_whisper.audio import decode_audio
+    if enhance:
+        try:
+            return enhance_audio(path, sr)
+        except Exception:  # noqa: BLE001 — ตัวกรองใช้ไม่ได้กับไฟล์นี้ → ถอดแบบเดิม
+            pass
+    return decode_audio(path, sampling_rate=sr)
+
+
 _FOREIGN = re.compile(r"[\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")  # ซีริลลิก จีน ญี่ปุ่น เกาหลี
 
 
@@ -168,7 +218,12 @@ class Transcriber:
             language = m.langs[0]
         if m.engine == "local":
             self._load_local(m.model, cfg.get("whisper_device", "cpu"), cfg.get("whisper_compute", "int8"), on_status)
-            return self._run_local(audio_path, language, cfg.get("glossary", ""), on_segment, on_progress, cancel_event)
+            enhance = bool(cfg.get("enhance_audio", True))
+            if enhance and on_status:
+                on_status("กำลังปรับเสียง (ตัดเสียงทุ้ม + ปรับระดับเสียงคนที่นั่งไกล)…")
+            audio = load_audio(audio_path, enhance)
+            return self._run_local(audio, language, cfg.get("glossary", ""), on_segment, on_progress, cancel_event,
+                                   vad_threshold=0.35 if enhance else 0.5)
         return self._run_api(m, audio_path, language, cfg, on_status, on_segment, on_progress, cancel_event)
 
     # ------------------------------------------------------------ local (faster-whisper)
@@ -192,14 +247,15 @@ class Transcriber:
         )
         self._key = key
 
-    def _run_local(self, audio_path, language, glossary, on_segment, on_progress, cancel_event):
+    def _run_local(self, audio, language, glossary, on_segment, on_progress, cancel_event, vad_threshold=0.5):
         lang = None if language in ("", "auto") else language
         segments, info = self._model.transcribe(
-            audio_path,
+            audio,
             language=lang,
             beam_size=5,
             vad_filter=True,  # ตัดช่วงเงียบ ลดการถอดผิด/วนซ้ำ
-            vad_parameters={"min_silence_duration_ms": 500},
+            # threshold ต่ำลงเมื่อปรับเสียง: เสียงคนที่นั่งไกลไม่ถูกตัดทิ้งว่าเป็นความเงียบ
+            vad_parameters={"min_silence_duration_ms": 500, "threshold": vad_threshold},
             initial_prompt=glossary.strip() or None,
             condition_on_previous_text=False,  # ลดอาการข้อความวนซ้ำในไฟล์ยาว
             # เสียงคุณภาพต่ำ (อู้อี้/ไกลไมค์) ทำให้โมเดลวนถอดซ้ำ 6 อุณหภูมิ × beam 5 ต่อช่วง 30 วิ
@@ -260,12 +316,11 @@ class Transcriber:
 
     def _run_api(self, m, audio_path, language, cfg, on_status, on_segment, on_progress, cancel_event):
         import soundfile as sf
-        from faster_whisper.audio import decode_audio  # ใช้ PyAV ถอดรหัสได้ทุกฟอร์แมต
 
         base, key = self._api_conn(m, cfg)
         if on_status:
             on_status("กำลังเตรียมไฟล์เสียง…")
-        audio = decode_audio(audio_path, sampling_rate=self.SR)
+        audio = load_audio(audio_path, bool(cfg.get("enhance_audio", True)), self.SR)
         ranges = self._split_points(audio)
         verbose = "whisper" in m.model.lower()  # gpt-4o-*-transcribe ไม่รองรับ verbose_json
         glossary = cfg.get("glossary", "").strip()
