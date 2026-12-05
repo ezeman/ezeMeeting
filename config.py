@@ -1,0 +1,89 @@
+"""การตั้งค่าโปรแกรม — เก็บที่ %APPDATA%\\MeetingMinutesAI\\config.json"""
+import json
+import os
+
+APP_NAME = "MeetingMinutesAI"
+APP_VERSION = "1.2.0"
+
+
+def app_dir() -> str:
+    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    path = os.path.join(base, APP_NAME)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def models_dir() -> str:
+    path = os.path.join(app_dir(), "models")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def default_recordings_dir() -> str:
+    return os.path.join(os.path.expanduser("~"), "Documents", "MeetingMinutes")
+
+
+DEFAULTS = {
+    # ---- ถอดเสียง (faster-whisper) ----
+    "asr_model": "large-v3-turbo",       # id จาก transcriber.ASR_MODELS
+    "asr_custom_local": "",              # path โฟลเดอร์ หรือ HF repo ของโมเดล CT2 (เมื่อเลือก "กำหนดเอง")
+    "groq_key": "",
+    "asr_openai_key": "",                # ว่าง = ใช้ openai_key เดียวกับส่วนสรุป
+    "asr_custom_base": "http://localhost:8000/v1",
+    "asr_custom_key": "",
+    "asr_custom_model": "Systran/faster-whisper-large-v3",
+    "whisper_device": "cpu",             # cpu / cuda
+    "whisper_compute": "int8",           # int8 (CPU) / float16 (GPU)
+    "language": "th",                    # th / en / auto
+    "glossary": "",                      # คำศัพท์เฉพาะ ชื่อคน ชื่อหน่วยงาน ช่วยให้ถอดเสียงแม่นขึ้น
+
+    # ---- สรุปด้วย AI ----
+    "provider": "builtin",               # builtin / ollama / anthropic / openai
+    "llm_model": "typhoon25-4b",         # id จาก local_llm.LLM_MODELS
+    "llm_custom": "",                    # path ไฟล์ .gguf หรือ "repo:คำในชื่อไฟล์"
+    "llm_backend": "cpu",                # cpu / vulkan / cuda
+    "llm_ctx": 16384,
+    "ollama_url": "http://localhost:11434",
+    "ollama_model": "qwen2.5:7b",
+    "ollama_ctx": 16384,
+    "anthropic_key": "",
+    "anthropic_model": "claude-sonnet-5-5",
+    "openai_base": "https://api.openai.com/v1",
+    "openai_key": "",
+    "openai_model": "gpt-4o-mini",
+    "chunk_chars": 12000,                # บทถอดเสียงยาวกว่านี้จะแบ่งสรุปเป็นช่วง ๆ ก่อน
+    "template": "ราชการ (ระเบียบวาระ 1-5)",
+
+    # ---- ทั่วไป ----
+    "recordings_dir": default_recordings_dir(),
+    "input_device": "",
+    "appearance": "light",               # light / dark / system
+    "recorder_name": "",
+}
+
+
+def config_path() -> str:
+    return os.path.join(app_dir(), "config.json")
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULTS)
+    try:
+        with open(config_path(), "r", encoding="utf-8") as f:
+            cfg.update(json.load(f))
+    except (FileNotFoundError, json.JSONDecodeError):
+        pass
+    # ย้ายค่าจากเวอร์ชัน 1.0 (whisper_model) มาใช้ asr_model
+    old = cfg.pop("whisper_model", None)
+    if old:
+        from transcriber import ASR_BY_ID
+        if old in ASR_BY_ID:
+            cfg["asr_model"] = old
+        else:
+            cfg["asr_model"], cfg["asr_custom_local"] = "custom-local", old
+    return cfg
+
+
+def save_config(cfg: dict) -> None:
+    with open(config_path(), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)

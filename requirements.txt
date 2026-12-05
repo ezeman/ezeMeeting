@@ -1,0 +1,9 @@
+customtkinter>=5.2.2
+faster-whisper>=1.1.0,<2
+av>=11,<19          # PyAV 19 ใช้กับ faster-whisper ไม่ได้ (decode_audio error)
+sounddevice>=0.4.6
+soundfile>=0.12.1
+numpy>=1.24
+python-docx>=1.1.0
+requests>=2.31
+pyinstaller>=6.6
