@@ -132,6 +132,7 @@ class LocalLLM:
         self._key = None
         self.port = None
         self.active_backend = None
+        self.last_gpu_error = None
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------ server binary
@@ -340,6 +341,10 @@ class LocalLLM:
             path = self.local_model_path(m) or self.download_model(m, on_progress, cancel)
             tries = {"auto": ["vulkan", "cpu"] if sys.platform != "darwin" else ["cpu"],
                      "cpu": ["cpu"]}.get(want, [want, "cpu"])  # GPU ใช้ไม่ได้ → ถอยไปใช้ CPU
+            # เซิร์ฟเวอร์รันโมเดลนี้อยู่แล้วด้วย backend ที่ยอมรับได้ (รวมถึง CPU หลังถอยจาก GPU) → ใช้ต่อ ไม่โหลดใหม่
+            if self.running() and self._key and self._key[1] == path and self.active_backend in tries \
+                    and int(self._key[2]) == int(cfg.get("llm_ctx", 16384)):
+                return f"http://127.0.0.1:{self.port}/v1", m
             last_err = None
             for backend in tries:
                 try:
@@ -353,6 +358,7 @@ class LocalLLM:
                     raise
                 except Exception as e:  # noqa: BLE001
                     last_err = e
+                    self.last_gpu_error = f"{backend}: {e}" if backend != "cpu" else self.last_gpu_error
             raise last_err
 
     def chat(self, cfg, system, user, max_tokens=4096, on_progress=None, cancel=None):

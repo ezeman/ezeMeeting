@@ -249,10 +249,13 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
                 r["load_s"] = round(time.time() - t0, 1)
                 t1 = time.time()
                 md = summarize(transcript, info, base.get("template", "ราชการ (ระเบียบวาระ 1-5)"), cfg,
-                               on_status=lambda s, p=None: log("  " + s) if not s.startswith("ดาวน์โหลด") else None,
+                               on_status=lambda s, p=None: log("  " + s) if not s.startswith(("ดาวน์โหลด", "กำลังโหลดโมเดลเข้า")) else None,
                                cancel_event=cancel)
                 r["summarize_s"] = round(time.time() - t1, 1)
                 r["used_backend"] = eng.active_backend
+                if eng.active_backend != be and eng.last_gpu_error:
+                    tail = [ln for ln in eng.last_gpu_error.splitlines() if " E " in ln or "rror" in ln][-3:]
+                    log("  สาเหตุที่ใช้การ์ดจอไม่ได้: " + " | ".join(t.strip()[:160] for t in tail))
                 if eng.active_backend != be and be != "auto":
                     r["label"] += f" → ใช้ {eng.active_backend.upper()} แทน"
                 path = os.path.join(out_dir, f"minutes_{lid}_{be}.md")
