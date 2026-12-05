@@ -80,9 +80,7 @@ def hardware() -> dict:
 
 def pick_models(hw: dict):
     ram = hw["ram_gb"] or 8
-    asr = ["tiny", "small", "large-v3-turbo", "th-medium"]
-    if ram >= 15:
-        asr.append("th-large-v3")
+    asr = ["large-v3-turbo", "th-large-v3"]
     llm = ["typhoon25-4b"]
     if ram >= 15:
         llm.append("qwen3-8b")

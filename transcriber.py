@@ -25,46 +25,26 @@ class AsrModel:
     langs: list = field(default_factory=list)  # [] = หลายภาษา
 
 
+# คัดเหลือเฉพาะโมเดลที่ทดสอบกับเสียงประชุมจริงแล้วใช้ได้ (โน้ตบุ๊กวางกลางโต๊ะ, Ryzen 7 8840U, ธ.ค. 2569)
+#   Thonburian large-v3 + ปรับเสียง: อ่านรู้เรื่องเป็นประโยค 534 ตัวอักษร/นาที แต่ช้ากว่าเวลาจริง ~3.7 เท่า
+#   large-v3-turbo      + ปรับเสียง: เร็ว ~เท่าเวลาจริง แต่คำผิดมาก 334 ตัวอักษร/นาที
+#   ตัดออก: tiny/small (ได้ข้อความเพี้ยนไม่กี่บรรทัด หรือค้าง), distil (อังกฤษเท่านั้น), รุ่นอื่นและ API ภายนอก (ยังไม่ผ่านการทดสอบ)
+#   โค้ดสำหรับโมเดลกำหนดเอง/API ยังอยู่ (resolve_model / _run_api) เผื่อเพิ่มกลับเมื่อทดสอบผ่าน
 ASR_MODELS = [
-    # ---- Whisper มาตรฐาน (OpenAI) รันในเครื่อง ----
-    AsrModel("tiny", "💻 Whisper tiny", "local", "tiny", "75 MB", "เร็วมาก ความแม่นต่ำ ใช้ทดสอบ"),
-    AsrModel("base", "💻 Whisper base", "local", "base", "145 MB", "เร็ว ความแม่นต่ำ"),
-    AsrModel("small", "💻 Whisper small", "local", "small", "480 MB", "เร็ว ภาษาไทยพอใช้"),
-    AsrModel("medium", "💻 Whisper medium", "local", "medium", "1.5 GB", "สมดุล"),
-    AsrModel("large-v2", "💻 Whisper large-v2", "local", "large-v2", "3 GB", "แม่นยำสูง"),
-    AsrModel("large-v3", "💻 Whisper large-v3", "local", "large-v3", "3 GB", "แม่นยำสูงสุดของ Whisper ช้า"),
-    AsrModel("large-v3-turbo", "💻 Whisper large-v3-turbo (แนะนำ)", "local", "large-v3-turbo", "1.6 GB",
-             "เร็วกว่า large-v3 ราว 5–8 เท่า แม่นใกล้เคียง"),
-    AsrModel("distil-large-v3", "💻 Distil-Whisper large-v3 (อังกฤษ)", "local", "distil-large-v3", "1.5 GB",
-             "เร็วมาก แต่รองรับภาษาอังกฤษเท่านั้น", langs=["en"]),
-    # ---- Whisper fine-tune ภาษาไทย (Thonburian Whisper, biodatlab) แปลงเป็น CT2 แล้ว ----
-    AsrModel("th-small", "💻 Thonburian Whisper small (ไทย)", "local", "Thaweewat/whisper-th-small-ct2", "480 MB",
-             "fine-tune ภาษาไทย เร็ว เหมาะกับเครื่องสเปกต่ำ", langs=["th"]),
-    AsrModel("th-medium", "💻 Thonburian Whisper medium (ไทย)", "local", "Thaweewat/whisper-th-medium-ct2", "1.5 GB",
-             "fine-tune ภาษาไทย สมดุลความเร็ว/ความแม่น", langs=["th"]),
-    AsrModel("th-large", "💻 Thonburian Whisper large-v2 (ไทย)", "local", "Thaweewat/whisper-th-large-ct2", "3 GB",
-             "fine-tune ภาษาไทย แม่นยำสูง", langs=["th"]),
-    AsrModel("th-large-v3", "💻 Thonburian Whisper large-v3 (ไทย)", "local", "Avocaduu14/whisper-th-large-v3-ct2",
-             "1.6 GB", "fine-tune ภาษาไทยรุ่นใหม่ (int8) แม่นยำสูงสุดสำหรับภาษาไทย", langs=["th"]),
-    # ---- กำหนดเอง ----
-    AsrModel("custom-local", "💻 กำหนดเอง (โฟลเดอร์ / Hugging Face repo)", "local", "", "",
-             "โมเดลรูปแบบ CTranslate2 — ใส่ path โฟลเดอร์ หรือชื่อ repo เช่น user/model-ct2"),
-    # ---- API ----
-    AsrModel("groq-large-v3", "☁ Groq — whisper-large-v3", "api", "whisper-large-v3", "", "เร็วมาก แม่นยำสูง คิดเงินตามชั่วโมงเสียง", api="groq"),
-    AsrModel("groq-turbo", "☁ Groq — whisper-large-v3-turbo", "api", "whisper-large-v3-turbo", "", "เร็วมาก ราคาถูกที่สุด", api="groq"),
-    AsrModel("openai-whisper-1", "☁ OpenAI — whisper-1", "api", "whisper-1", "", "มีเวลาแต่ละประโยค", api="openai"),
-    AsrModel("openai-4o", "☁ OpenAI — gpt-4o-transcribe", "api", "gpt-4o-transcribe", "", "แม่นยำสูง (ไม่มีเวลาแต่ละประโยค)", api="openai"),
-    AsrModel("openai-4o-mini", "☁ OpenAI — gpt-4o-mini-transcribe", "api", "gpt-4o-mini-transcribe", "", "ราคาถูก (ไม่มีเวลาแต่ละประโยค)", api="openai"),
-    AsrModel("custom-api", "☁ กำหนดเอง (API แบบ OpenAI)", "api", "", "",
-             "เช่น Speaches / faster-whisper-server / LocalAI ที่ตั้งในองค์กร", api="custom"),
+    AsrModel("th-large-v3", "Thonburian large-v3 (ไทย) — แม่นที่สุด", "local",
+             "Avocaduu14/whisper-th-large-v3-ct2", "1.6 GB",
+             "แนะนำสำหรับรายงานการประชุม • เสียงห้องประชุมจริงใช้เวลาถอดประมาณ 3-4 เท่าของความยาวเสียง", langs=["th"]),
+    AsrModel("large-v3-turbo", "Whisper large-v3-turbo — เร็ว", "local", "large-v3-turbo", "1.6 GB",
+             "ใช้เวลาประมาณเท่าความยาวเสียง แต่คำผิดมากกว่า • ใช้เมื่อต้องการร่างเร็ว หรือประชุมหลายภาษา"),
 ]
+DEFAULT_ASR = "th-large-v3"
 ASR_BY_ID = {m.id: m for m in ASR_MODELS}
 ASR_BY_LABEL = {m.label: m for m in ASR_MODELS}
 API_BASES = {"groq": "https://api.groq.com/openai/v1", "openai": "https://api.openai.com/v1"}
 
 
 def resolve_model(cfg: dict) -> AsrModel:
-    m = ASR_BY_ID.get(cfg.get("asr_model", ""), ASR_BY_ID["large-v3-turbo"])
+    m = ASR_BY_ID.get(cfg.get("asr_model", ""), ASR_BY_ID[DEFAULT_ASR])
     if m.id == "custom-local":
         m = AsrModel(m.id, m.label, "local", cfg.get("asr_custom_local", "").strip())
         if not m.model:

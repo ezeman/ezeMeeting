@@ -3,7 +3,7 @@ import json
 import os
 
 APP_NAME = "MeetingMinutesAI"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 
 
 def app_dir() -> str:
@@ -25,7 +25,7 @@ def default_recordings_dir() -> str:
 
 DEFAULTS = {
     # ---- ถอดเสียง (faster-whisper) ----
-    "asr_model": "large-v3-turbo",       # id จาก transcriber.ASR_MODELS
+    "asr_model": "th-large-v3",          # id จาก transcriber.ASR_MODELS (th-large-v3 / large-v3-turbo)
     "asr_custom_local": "",              # path โฟลเดอร์ หรือ HF repo ของโมเดล CT2 (เมื่อเลือก "กำหนดเอง")
     "groq_key": "",
     "asr_openai_key": "",                # ว่าง = ใช้ openai_key เดียวกับส่วนสรุป
@@ -82,6 +82,9 @@ def load_config() -> dict:
             cfg["asr_model"] = old
         else:
             cfg["asr_model"], cfg["asr_custom_local"] = "custom-local", old
+    from transcriber import ASR_BY_ID as _ASR, DEFAULT_ASR
+    if cfg.get("asr_model") not in _ASR:  # โมเดลที่ถูกตัดออกใน v1.6 → ใช้ค่าเริ่มต้น
+        cfg["asr_model"] = DEFAULT_ASR
     return cfg
 
 

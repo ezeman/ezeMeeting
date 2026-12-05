@@ -17,7 +17,7 @@ from exporter import export_docx, export_markdown, export_text
 from local_llm import BACKENDS, LLM_BY_ID, LLM_BY_LABEL, LLM_MODELS, Cancelled, get_engine
 from recorder import Recorder, list_input_devices
 from summarizer import TEMPLATES, summarize, test_connection
-from transcriber import (ASR_BY_ID, ASR_BY_LABEL, ASR_MODELS, Transcriber, fmt_ts, is_downloaded,
+from transcriber import (ASR_BY_ID, ASR_BY_LABEL, ASR_MODELS, DEFAULT_ASR, Transcriber, fmt_ts, is_downloaded,
                          quality_warning, resolve_model, segments_to_srt, segments_to_text)
 
 THAI_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
@@ -58,7 +58,7 @@ class App(ctk.CTk):
         self.devices = []
 
         self._build()
-        self._on_asr_change(ASR_BY_ID.get(self.cfg.get("asr_model"), ASR_BY_ID["large-v3-turbo"]).label, save=False)
+        self._on_asr_change(ASR_BY_ID.get(self.cfg.get("asr_model"), ASR_BY_ID[DEFAULT_ASR]).label, save=False)
         self._refresh_llm_status()
         self.after(100, self._poll)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -328,28 +328,9 @@ class App(ctk.CTk):
             .grid(row=r, column=2, sticky="w", padx=6)
         r += 1
 
-        ctk.CTkLabel(sf, text="💻 รันในเครื่อง (ข้อมูลไม่ออกนอกเครื่อง)", font=self.fb, anchor="w")\
-            .grid(row=r, column=0, columnspan=3, sticky="w", padx=8, pady=(8, 0))
-        r += 1
-        row("asr_custom_local", "โมเดลกำหนดเอง")
-        ctk.CTkButton(sf, text="เลือกโฟลเดอร์…", width=110,
-                      command=lambda: self._browse_into("asr_custom_local")).grid(row=r - 1, column=2, sticky="w", padx=6)
-        ctk.CTkLabel(sf, text="ใช้เมื่อเลือก “กำหนดเอง” — ใส่ path โฟลเดอร์โมเดล CTranslate2 หรือชื่อ repo บน Hugging Face",
-                     font=ctk.CTkFont(family=FONT, size=12), text_color="gray", anchor="w")\
-            .grid(row=r, column=1, columnspan=2, sticky="w", padx=4)
-        r += 1
         row("whisper_device", "ประมวลผลด้วย", "option", ["cpu", "cuda"], hint="cuda = การ์ดจอ NVIDIA")
         row("whisper_compute", "Compute type", "option", ["int8", "int8_float16", "float16", "float32"],
             hint="CPU ใช้ int8 • GPU ใช้ float16 หรือ int8_float16")
-
-        ctk.CTkLabel(sf, text="☁ ผ่าน API (ไฟล์เสียงจะถูกส่งออกไปประมวลผลภายนอก)", font=self.fb, anchor="w")\
-            .grid(row=r, column=0, columnspan=3, sticky="w", padx=8, pady=(8, 0))
-        r += 1
-        row("groq_key", "Groq API Key", show="•", hint="สมัครที่ console.groq.com")
-        row("asr_openai_key", "OpenAI API Key (ถอดเสียง)", show="•", hint="ว่างไว้ = ใช้ Key เดียวกับส่วนสรุป")
-        row("asr_custom_base", "API กำหนดเอง: Base URL", hint="เซิร์ฟเวอร์ที่มี /audio/transcriptions")
-        row("asr_custom_key", "API กำหนดเอง: Key", show="•")
-        row("asr_custom_model", "API กำหนดเอง: Model")
 
         ctk.CTkLabel(sf, text="ตัวเลือกเพิ่มเติม", font=self.fb, anchor="w")\
             .grid(row=r, column=0, columnspan=3, sticky="w", padx=8, pady=(8, 0))
@@ -589,7 +570,7 @@ class App(ctk.CTk):
         save_config(self.cfg)
 
     def _update_asr_info(self):
-        m = ASR_BY_ID.get(self.cfg.get("asr_model"), ASR_BY_ID["large-v3-turbo"])
+        m = ASR_BY_ID.get(self.cfg.get("asr_model"), ASR_BY_ID[DEFAULT_ASR])
         parts = []
         if m.engine == "local":
             try:
