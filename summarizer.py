@@ -200,7 +200,18 @@ def normalize_minutes(md: str, template: str, transcript: str) -> str:
                     lines[i] = "| " + " | ".join(cols) + " |"
         elif header_idx is not None and not ln.startswith("|"):
             header_idx = None
+    # มติ: โมเดลเล็กมักใส่ "เห็นชอบ/อนุมัติ" เองแม้ไม่มีใครตกลง — ถ้าบทถอดเสียงไม่มีคำแสดงการตกลงเลย ให้ลดเป็น "รับทราบ"
+    if not _AGREE.search(plain):
+        for i, ln in enumerate(lines):
+            if "มติ" in ln and ln.lstrip().startswith(("**มติ", "มติ")) and _DECIDED.search(ln):
+                lines[i] = re.sub(r"(มติที่ประชุม[\s*:]*).*$", r"\1รับทราบ (ยังไม่มีข้อสรุป)", ln)
+            elif ln.lstrip().startswith(("-", "*")) and _DECIDED.search(ln):
+                lines[i] = re.sub(r"ที่ประชุม(มีมติ)?(เห็นชอบ|อนุมัติ)(ให้)?", "ที่ประชุมหารือ", ln)
     return "\n".join(lines)
+
+
+_AGREE = re.compile(r"เห็นชอบ|อนุมัติ|ตกลง|เห็นด้วย|มีมติ|เอาตามนี้|เอาแบบนี้")
+_DECIDED = re.compile(r"เห็นชอบ|อนุมัติ")
 
 
 def summarize(transcript: str, info: dict, template: str, cfg: dict,
