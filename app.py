@@ -18,7 +18,7 @@ from local_llm import BACKENDS, LLM_BY_ID, LLM_BY_LABEL, LLM_MODELS, Cancelled, 
 from recorder import Recorder, list_input_devices
 from summarizer import TEMPLATES, summarize, test_connection
 from transcriber import (ASR_BY_ID, ASR_BY_LABEL, ASR_MODELS, Transcriber, fmt_ts, is_downloaded,
-                         resolve_model, segments_to_srt, segments_to_text)
+                         quality_warning, resolve_model, segments_to_srt, segments_to_text)
 
 THAI_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
                "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
@@ -536,6 +536,14 @@ class App(ctk.CTk):
                                     on_progress=on_prog, cancel_event=self.cancel_evt)
         self.ui(self._update_asr_info)  # อัปเดตสถานะ "ดาวน์โหลดแล้ว"
         cancelled = self.cancel_evt.is_set()
+        warn = None
+        if not cancelled:
+            try:
+                from faster_whisper.audio import decode_audio
+                dur = len(decode_audio(self.audio_path, sampling_rate=16000)) / 16000.0
+            except Exception:  # noqa: BLE001
+                dur = self.segments[-1].end if self.segments else 0
+            warn = quality_warning(self.segments, dur, c.get("language", "th"))
         # บันทึกอัตโนมัติข้างไฟล์เสียง
         try:
             base = os.path.splitext(self.audio_path)[0]
@@ -547,7 +555,10 @@ class App(ctk.CTk):
             self._set_busy(False)
             self.pb_tr.set(1 if not cancelled else self.pb_tr.get())
             self.lbl_tr_status.configure(text="ยกเลิกแล้ว" if cancelled else f"ถอดเสียงเสร็จ {len(self.segments)} ช่วง")
-            if not cancelled:
+            if warn:
+                self.lbl_tr_status.configure(text="⚠ ถอดเสียงเสร็จ แต่คุณภาพอาจต่ำ")
+                messagebox.showwarning("คุณภาพการถอดเสียง", warn)
+            elif not cancelled:
                 self.tabs.set("② สรุปรายงานการประชุม")
         self.ui(done)
 

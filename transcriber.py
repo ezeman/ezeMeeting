@@ -5,6 +5,7 @@
 """
 import io
 import os
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -118,6 +119,26 @@ def segments_to_text(segments, timestamps: bool = True) -> str:
     return "\n".join(s.text for s in segments)
 
 
+_FOREIGN = re.compile(r"[\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")  # ซีริลลิก จีน ญี่ปุ่น เกาหลี
+
+
+def quality_warning(segments, duration_s: float, language: str = "th"):
+    """ตรวจคร่าว ๆ ว่าผลถอดเสียงน่าจะใช้ไม่ได้หรือไม่ (เสียงอู้อี้ ไกลไมค์ เสียงรบกวน) — คืนข้อความเตือน หรือ None"""
+    text = "".join(s.text for s in segments)
+    minutes = max(duration_s / 60.0, 0.1)
+    per_min = len(text.replace(" ", "")) / minutes
+    reasons = []
+    if duration_s >= 120 and per_min < 120:  # การพูดปกติ ~400-800 ตัวอักษรไทย/นาที
+        reasons.append(f"ได้ข้อความน้อยมาก ({per_min:.0f} ตัวอักษร/นาที)")
+    if language == "th" and len(text) > 20 and len(_FOREIGN.findall(text)) / len(text) > 0.01:
+        reasons.append("มีอักษรต่างประเทศปน (เช่น รัสเซีย/จีน) ซึ่งมักเกิดเมื่อโมเดลฟังไม่ออก")
+    if not reasons:
+        return None
+    return ("ผลถอดเสียงอาจใช้ไม่ได้: " + " และ ".join(reasons) +
+            "\nสาเหตุที่พบบ่อย: ไมค์อยู่ไกลผู้พูด เสียงอู้อี้ หรือเสียงรบกวนมาก — ลองใช้โมเดลใหญ่ขึ้น (Thonburian large-v3) "
+            "หรือวางไมค์ใกล้ผู้พูดในการบันทึกครั้งต่อไป")
+
+
 def segments_to_srt(segments) -> str:
     lines = []
     for i, s in enumerate(segments, 1):
@@ -181,6 +202,9 @@ class Transcriber:
             vad_parameters={"min_silence_duration_ms": 500},
             initial_prompt=glossary.strip() or None,
             condition_on_previous_text=False,  # ลดอาการข้อความวนซ้ำในไฟล์ยาว
+            # เสียงคุณภาพต่ำ (อู้อี้/ไกลไมค์) ทำให้โมเดลวนถอดซ้ำ 6 อุณหภูมิ × beam 5 ต่อช่วง 30 วิ
+            # → ช้ากว่าเวลาจริงหลายเท่า (พบกับไฟล์ทดสอบ 30 นาทีบน Ryzen 7 8840U) — จำกัดการลองซ้ำไว้ 3 ระดับ
+            temperature=[0.0, 0.2, 0.4],
         )
         duration = info.duration or 1.0
         out = []

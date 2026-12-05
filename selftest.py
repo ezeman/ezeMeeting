@@ -130,7 +130,7 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
     from config import load_config, models_dir
     from local_llm import LLM_BY_ID, get_engine
     from summarizer import summarize
-    from transcriber import ASR_BY_ID, Transcriber, is_downloaded, resolve_model, segments_to_text
+    from transcriber import ASR_BY_ID, Transcriber, is_downloaded, quality_warning, resolve_model, segments_to_text
 
     audio = os.path.abspath(args.audio)
     out_dir = args.out or os.path.splitext(audio)[0] + "_selftest"
@@ -202,12 +202,15 @@ def run(argv=None, on_log=None, cancel=None, base_cfg=None) -> str:
             r["transcribe_s"] = round(time.time() - t1, 1)
             r["rtf"] = round(r["transcribe_s"] / max(dur, 1), 3)
             text = segments_to_text(segs, True)
-            r.update(ok=True, segments=len(segs), chars=len(text), sample=segments_to_text(segs[:6], False)[:400])
+            r.update(ok=True, segments=len(segs), chars=len(text), sample=segments_to_text(segs[:6], False)[:400],
+                     chars_per_min=round(len("".join(x.text for x in segs).replace(" ", "")) / max(dur / 60, 0.1)),
+                     warning=quality_warning(segs, dur, cfg.get("language", "th")))
             path = os.path.join(out_dir, f"transcript_{mid}.txt")
             with open(path, "w", encoding="utf-8-sig") as f:
                 f.write(text)
             r["file"] = os.path.basename(path)
-            log(f"  ✓ โหลด {fmt_s(r['load_s'])} • ถอด {fmt_s(r['transcribe_s'])} (RTF {r['rtf']}) • {len(segs)} ช่วง")
+            log(f"  ✓ โหลด {fmt_s(r['load_s'])} • ถอด {fmt_s(r['transcribe_s'])} (RTF {r['rtf']}) • {len(segs)} ช่วง"
+                f" • {r['chars_per_min']} ตัวอักษร/นาที" + ("  ⚠ คุณภาพต่ำ" if r["warning"] else ""))
         except Exception as e:  # noqa: BLE001
             r["error"] = f"{type(e).__name__}: {e}"
             log("  ✗ " + r["error"])
@@ -287,15 +290,16 @@ def write_report(out_dir: str, res: dict):
          f"- ระบบ: {hw['os']} • {'ไฟล์ .exe' if hw['frozen'] else 'Python ' + hw['python']}",
          f"- ไฟล์เสียง: {os.path.basename(res['audio'])} • ทดสอบ {res['audio_seconds'] / 60:.1f} นาที", "",
          "## ถอดเสียง", "",
-         "| โมเดล | ผล | โหลดโมเดล | เวลาถอด | ความเร็ว (× เวลาจริง) | จำนวนช่วง |", "|---|---|---|---|---|---|"]
+         "| โมเดล | ผล | โหลดโมเดล | เวลาถอด | ความเร็ว (× เวลาจริง) | ตัวอักษร/นาที |", "|---|---|---|---|---|---|"]
     for r in res["asr"]:
         if r["ok"]:
             speed = f"{1 / r['rtf']:.1f}×" if r["rtf"] else "-"
             dl = " (รวมดาวน์โหลด)" if r.get("first_download") else ""
-            L.append(f"| {r['label']} | ✓ | {fmt_s(r['load_s'])}{dl} | {fmt_s(r['transcribe_s'])} | {speed} | {r['segments']} |")
+            mark = "⚠ คุณภาพต่ำ" if r.get("warning") else "✓"
+            L.append(f"| {r['label']} | {mark} | {fmt_s(r['load_s'])}{dl} | {fmt_s(r['transcribe_s'])} | {speed} | {r.get('chars_per_min', '-')} |")
         else:
             L.append(f"| {r['label']} | ✗ {r.get('error', '')[:120]} | | | | |")
-    L += ["", "ความเร็ว 2× หมายถึงเสียง 1 ชั่วโมงใช้เวลาถอดประมาณ 30 นาที", ""]
+    L += ["", "ความเร็ว 2× หมายถึงเสียง 1 ชั่วโมงใช้เวลาถอดประมาณ 30 นาที • การพูดปกติได้ประมาณ 400-800 ตัวอักษร/นาที", ""]
     for r in res["asr"]:
         if r["ok"]:
             L += [f"**{r['label']}** — ตัวอย่างข้อความ", "", "> " + r["sample"].replace("\n", " "), ""]
